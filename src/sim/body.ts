@@ -59,14 +59,15 @@ export function crawl(s: Swimmer, g: Feet, kn: Kin, id: string, f: Ground, col: 
   // ---- which way to face
   let face = s.yaw; if (w.face !== undefined) face = w.face; else if (!kn.any && sp > .06 * top && go) face = on && kn.side ? (Math.abs(wrap(my + Math.PI / 2 - s.yaw)) < Math.abs(wrap(my - Math.PI / 2 - s.yaw)) ? my + Math.PI / 2 : my - Math.PI / 2) : !on && kn.back && g.flick > 0 ? my + Math.PI : my
   const rate = clamp(3.4 * Math.pow(L, -.22), 2.2, 6) * (on ? 1 : .8); s.yawV = damp(s.yawV, clamp(wrap(face - s.yaw) * 5, -rate, rate), 9, dt); s.yaw += s.yawV * dt; if (g.spin > 0) { g.spin = Math.max(0, g.spin - dt * 1.7); s.yaw += TAU * 1.7 * dt }
-  p.x += g.vx * dt; p.z += g.vz * dt
+  const ox = p.x, oz = p.z; p.x += g.vx * dt; p.z += g.vz * dt
   // ---- up and down
   const H = (x: number, z: number) => fine ? f.ground(x, z) : f.at(x, z); let gy = H(p.x, p.z), fl = gy + stand(id) * L * (kn.gait === 'arms' ? 1 : .985); if (around(col, p, L * .28, fl, L * .5 + .04)) { gy = H(p.x, p.z); fl = gy + stand(id) * L }
+  if (!on && p.y < fl - L * .4 - .06) { p.x = ox; p.z = oz; g.vx *= .5; g.vz *= .5; gy = H(ox, oz); fl = gy + stand(id) * L } // afloat, a step is a wall
   if (on) {
-    if (w.lift && kn.hop > 0) { g.on = false; g.vy = dry ? 2.6 : kn.hop; g.flick = 0; g.fell = 0 } else if (p.y - fl > L * .7 + .12) { g.on = false; g.vy = -.1; g.fell = 0 } else { p.y += (fl - p.y) * (1 - Math.exp(-dt * 22)); g.vy = 0 }
+    if (w.lift && kn.hop > 0) { g.on = false; g.vy = dry ? 2.6 : kn.hop; g.flick = 0; g.fell = 0 } else if (p.y - fl > L * .7 + .12) { g.on = false; g.vy = -.1; g.fell = 0 } else { p.y += (fl - p.y) * (1 - Math.exp(-dt * (p.y < fl ? 34 : 22))); g.vy = 0 }
   } else {
     g.fell += dt; const pulse = kn.back ? .55 + .9 * Math.max(0, Math.sin(g.flick * 9.5)) : 1; if (dry) g.vy -= 9.81 * dt; else g.vy = damp(g.vy, w.lift ? Math.max(kn.swim * .55, kn.hop * .8) * pulse : -kn.sink + w.y * kn.swim * .8 * sat(w.k), w.lift ? 3 : 1.7, dt); p.y += g.vy * dt
-    if (!dry && p.y > sea - stand(id) * L - .03) { p.y = sea - stand(id) * L - .03; g.vy = Math.min(g.vy, 0) } if (p.y <= fl && g.vy <= .05) { p.y = Math.max(p.y, fl - .02 * L); if (g.fell > .25) g.onLand(sat(-g.vy / 1.2)); g.on = true; g.flick = 0 }
+    if (!dry && p.y > sea - stand(id) * L - .03) { p.y = sea - stand(id) * L - .03; g.vy = Math.min(g.vy, 0) } if (p.y <= fl && g.vy <= .05) { p.y = Math.max(p.y, fl - .02 * L); if (g.fell > .25) g.onLand(sat(-g.vy / 1.2)); g.on = true; g.flick = 0 } else if (p.y < fl) p.y += (fl - p.y) * (1 - Math.exp(-dt * 26))
     if (kn.back && (w.lift || (go && w.k > 1))) { const a = Math.floor(g.flick * 9.5 / TAU); g.flick += dt; if (Math.floor(g.flick * 9.5 / TAU) !== a) g.onFlick() } else g.flick = 0
   }
   f.confine?.(p, L * .3)

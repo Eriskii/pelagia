@@ -17,7 +17,7 @@ export class Lumens {
   constructor(private f: Field, private col: Colliders) {
     for (const [k, b, n] of [['position', this.pos, 3], ['aA', this.a, 4]] as const) { const at = new BufferAttribute(b, n); at.setUsage(DynamicDrawUsage); this.g.setAttribute(k, at) }
     const m = new ShaderMaterial({ glslVersion: GLSL3, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { ...W, ...VIEW },
-      vertexShader: /* glsl */ `in vec4 aA; uniform float uPx; out vec4 vA; out vec3 vW; void main(){ vA=aA; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); float s=aA.x*uPx*7./max(gl_Position.w,.05); gl_PointSize=clamp(s,3.,420.); if(aA.x<=0.) gl_Position=vec4(2.,2.,2.,1.); }`,
+      vertexShader: /* glsl */ `in vec4 aA; uniform float uPx; out vec4 vA; out vec3 vW; void main(){ vA=aA; vW=position; gl_Position=projectionMatrix*viewMatrix*vec4(position,1.); float s=aA.x*uPx*7./max(gl_Position.w,.05); gl_PointSize=clamp(s,11.,420.); vA.w*=min(1.,.30+.70*s/11.); if(aA.x<=0.) gl_Position=vec4(2.,2.,2.,1.); }`,
       fragmentShader: /* glsl */ `${GLSL_NOISE}${GLSL_WATER} in vec4 vA; in vec3 vW; out vec4 o; // size, hue, seed, bright
         void main(){ vec2 q=(gl_PointCoord*2.-1.)*3.5; float r=length(q), an=atan(q.y,q.x)+uTime*(.35+.3*fract(vA.z*7.))*(fract(vA.z*3.)>.5?1.:-1.); float t=uTime*2.+vA.z*40.; float br=.5+.5*sin(t);
           float bell=smoothstep(1.,.9,r)*(.20+.8*pow(sat(r),4.)); float comb=pow(.5+.5*cos(an*8.),9.)*smoothstep(1.,.75,r)*smoothstep(.12,.35,r)*(.6+.6*sin(r*14.-t*3.)); float core=exp(-r*r*15.)*(1.5+.5*br); float cil=pow(.5+.5*cos(an*16.+sin(r*3.-t)*.6),14.)*smoothstep(.9,1.05,r)*exp(-(r-1.)*1.9)*.5; float halo=exp(-r*1.35)*.24*(1.-smoothstep(2.6,3.5,r));
@@ -59,15 +59,23 @@ const ROUTES: [string, string, [number, number, number][]][] = [
   ['The Edge of the World', 'The Twilight Garden', [[262, -30, 70], [310, -62, 95], [360, -98, 120], [415, -126, 148]]],
   ['The Twilight Garden', 'The Big Blue', [[500, -122, 120], [470, -80, 60], [420, -42, 20], [365, -16, 0]]],
   ['The Coral Garden', 'The Blue Hole', [[-12, -5, -70], [-28, -5, -130], [-38, -5.5, -195], [-40, -6, -240]]],
-  ['The Coral Garden', 'The Golden Reef', [[26, -5, -58], [70, -6, -140], [118, -8, -225], [150, -10, -300], [176, -12, -368]]],
+  ['The Coral Garden', 'The Golden Reef', [[26, -5, -58], [70, -6, -140], [127, -7, -219], [150, -10, -300], [176, -12, -368]]],
   ['The Golden Reef', 'Manta Mountain', [[232, -9, -408], [300, -9, -372], [360, -10, -318], [404, -12, -276]]],
   ['Lantern Isle', 'Turtle Meadow', [[-400, -4.5, 60], [-370, -4.5, 10], [-335, -4.2, -45], [-305, -4, -85]]],
+  ['The Sleeping Galleon', 'The Court of Giants', [[48, -15, 332], [12, -13, 372], [-30, -12, 410], [-62, -14, 436]]],
+  ['The Court of Giants', 'The Kelp Cathedral', [[-116, -14, 432], [-150, -11, 392], [-178, -9, 345], [-196, -8, 300]]],
+  ['The Blue Hole', 'The Hall of Light', [[-74, -8, -318], [-102, -9, -336], [-126, -11, -343], [-150, -19, -354]]],
+  ['Turtle Meadow', 'The Flying Boat', [[-285, -4, -165], [-298, -5, -205], [-312, -8, -240], [-322, -12, -264]]],
+  ['The Flying Boat', 'The Hall of Light', [[-316, -12, -300], [-285, -9, -303], [-254, -10, -308], [-239, -12, -322], [-222, -19, -339]]],
+  ['The Twilight Garden', 'The Lake Below the Sea', [[448, -124, 200], [420, -126, 222], [390, -127, 240], [366, -128, 252]]],
+  ['The Lake Below the Sea', 'The Warm Chimneys', [[338, -128, 298], [342, -134, 330], [352, -140, 365], [362, -141, 398]]],
+  ['The Warm Chimneys', 'The Big Blue', [[374, -130, 416], [368, -106, 372], [360, -76, 296], [352, -46, 200], [345, -20, 80]]],
 ]
 export class Currents {
   group = new Group(); list: Current[] = []; riding: Current | null = null; u = 0; private cool = 0
   constructor(f: Field, n = 420) {
     for (const [from, to, P] of ROUTES) {
-      const pts = P.map(([x, y, z]) => { const g = f.at(x, z) + 2.2; return new Vector3(x, Math.max(y, Math.min(g, -1.8)), z) }), curve = new CatmullRomCurve3(pts, false, 'centripetal'), len = curve.getLength(); this.list.push({ curve, len, pts: curve.getSpacedPoints(Math.round(len / 5)), from, to })
+      const pts = P.map(([x, y, z]) => { let g = f.at(x, z) + 2.2; for (let i = 0; i < 9; i++) g = Math.max(g, f.over(x + (i % 3 - 1) * 3, z + (Math.floor(i / 3) - 1) * 3) + 1.4); return new Vector3(x, Math.max(y, Math.min(g, -1.8)), z) }), curve = new CatmullRomCurve3(pts, false, 'centripetal'), len = curve.getLength(); this.list.push({ curve, len, pts: curve.getSpacedPoints(Math.round(len / 5)), from, to })
       const smp = curve.getSpacedPoints(63), arr = new Float32Array(64 * 3); smp.forEach((p, i) => p.toArray(arr, i * 3)); const g = new BufferGeometry(), a: number[] = []; for (let i = 0; i < n * 2; i++) a.push(Math.floor(i / 1) / (n * 2), Math.random(), Math.random(), Math.random()); g.setAttribute('position', new Float32BufferAttribute(new Float32Array(n * 6), 3)); g.setAttribute('aR', new Float32BufferAttribute(a, 4))
       const m = new ShaderMaterial({ glslVersion: GLSL3, transparent: true, depthWrite: false, blending: AdditiveBlending, uniforms: { ...W, ...VIEW, uP: { value: arr }, uLen: { value: len } },
         vertexShader: /* glsl */ `in vec4 aR; uniform vec3 uP[64]; uniform float uTime,uPx,uLen; uniform vec3 uCam; out float vA; vec3 at(float t){ t=clamp(t,0.,1.)*62.999; int i=int(t); return mix(uP[i],uP[i+1],fract(t)); }

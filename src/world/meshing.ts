@@ -1,10 +1,12 @@
-import { BufferGeometry, Float32BufferAttribute, Uint32BufferAttribute, Vector3 } from 'three'
+import { BufferGeometry, Float32BufferAttribute, Uint16BufferAttribute, Uint32BufferAttribute, Vector3 } from 'three'
 import { rng, noise2, TAU, lerp, smooth, sat, curve, type RNG } from '../core/math'
 import { v3, type V3 } from '../fish/kit/builder'
 
 /** Geometry for anything rooted to the seabed: colour + occlusion live in the vertices, `sway` lets currents move it. */
 export class Prop {
   p: number[] = []; n: number[] = []; uv: number[] = []; c: number[] = []; s: number[] = []; idx: number[] = []
+  /** how new the growth is (1 pale tip … −1 old and overgrown), and how far the colour stands on its own instead of tinting the colony's; may stay empty */
+  x: number[] = []
   get count() { return this.p.length / 3 }
   vert(p: V3, n: V3, uv: [number, number], c: V3, ao = 1, sway = 0, glow = 0) { this.p.push(...p); this.n.push(...n); this.uv.push(...uv); this.c.push(c[0], c[1], c[2], ao); this.s.push(sway, glow); return this.count - 1 }
   tri(a: number, b: number, c: number) { this.idx.push(a, b, c) }
@@ -36,7 +38,7 @@ export class Prop {
     }
   }
   build() {
-    const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new Float32BufferAttribute(this.n, 3)); g.setAttribute('uv', new Float32BufferAttribute(this.uv, 2)); g.setAttribute('aCol', new Float32BufferAttribute(this.c, 4)); g.setAttribute('aSway', new Float32BufferAttribute(this.s, 2)); g.setIndex(new Uint32BufferAttribute(this.idx, 1)); g.computeBoundingSphere(); return g
+    const g = new BufferGeometry(); g.setAttribute('position', new Float32BufferAttribute(this.p, 3)); g.setAttribute('normal', new Float32BufferAttribute(this.n, 3)); g.setAttribute('uv', new Float32BufferAttribute(this.uv, 2)); g.setAttribute('aCol', new Float32BufferAttribute(this.c, 4)); g.setAttribute('aSway', new Float32BufferAttribute(this.s, 2)); if (this.x.length) { while (this.x.length < this.count * 2) this.x.push(0); g.setAttribute('aTip', new Float32BufferAttribute(this.x, 2)) } g.setIndex(this.count < 65536 ? new Uint16BufferAttribute(this.idx, 1) : new Uint32BufferAttribute(this.idx, 1)); g.computeBoundingSphere(); return g
   }
 }
 

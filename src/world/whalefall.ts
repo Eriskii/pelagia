@@ -1,6 +1,7 @@
-import { type BufferGeometry, Group, InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Quaternion, Vector3 } from 'three'
+import { Quaternion, Vector3 } from 'three'
 import { Prop, curve, f3, lerp, n3, rng, smooth, TAU, v3, type V3 } from './meshing'
-import { propMaterials } from './scatter'
+import type { Scatter } from './scatter'
+import { setMat, simplify, skin, Stage, UP, WAKE } from './places/kit'
 import type { Tiles } from './tiles'
 import type { Field } from './height'
 import type { Colliders } from './layout'
@@ -38,12 +39,16 @@ export function skeleton() {
   for (const [p, n] of worms) for (let i = 0, m = r.int(2, 6); i < m; i++) { const a: V3 = v3.add(p, [(r() - .5) * .10, 0, (r() - .5) * .10]), d = v3.norm(v3.add(n, [(r() - .5) * .9, .45, (r() - .5) * .9])), L = r.range(.045, .11), tip = v3.mad(a, d, L); o.tube([a, tip], () => .0035, 3, () => [.85, .55, .48], { cap: false, sway: t => t * .06 }); for (let j = 0; j < 4; j++) { const b = j / 4 * TAU + i, e = v3.add(tip, v3.add(v3.mul(d, L * .45), [Math.cos(b) * L * .34, 0, Math.sin(b) * L * .34])); o.tube([tip, v3.mix(tip, e, .55), v3.add(e, [0, -L * .08, 0])], t => .0055 * (1 - t * .7), 3, t => [.80 - .25 * t, .055 + .05 * t, .06], { cap: false, sway: t => .06 + t * .10, glow: () => .10 }) } }
   return o
 }
-export function whaleFall(f: Field, tiles: Tiles, col: Colliders) {
-  const g = skeleton().build(), m = propMaterials({ tex: 'sponge', ts: 1.6, bump: .45, rough: .78, trans: .06, life: 0 }, tiles), q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), FALL.yaw), P = new Vector3(FALL.x, 0, FALL.z), v = new Vector3()
+/** The skeleton at rest, with its carpet of bacteria and the faint light they make. */
+export function whaleFall(f: Field, tiles: Tiles, col: Colliders, S: Scatter) {
+  const q = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), FALL.yaw), P = new Vector3(FALL.x, 0, FALL.z), v = new Vector3(), st = new Stage({ f, S, tiles, col, density: 1 }, P, 130, 3131), r = st.r
   // rest the spine on whatever the sand does here
   let y = 0; for (let z = -7; z <= 6; z++) { v.set(0, 0, z).applyQuaternion(q).add(P); y += f.at(v.x, v.z) } P.y = y / 14 - .06; const n0 = f.normal(P.x, P.z, new Vector3(), 5); q.premultiply(new Quaternion().setFromUnitVectors(new Vector3(0, 1, 0), n0))
-  const one = (b: BufferGeometry) => { const i = new InstancedBufferGeometry(); i.index = b.index; for (const k in b.attributes) i.setAttribute(k, b.attributes[k]); const I = (k: string, a: number[]) => i.setAttribute(k, new InstancedBufferAttribute(new Float32Array(a), 4)); I('iP', [P.x, P.y, P.z, 1]); I('iQ', [q.x, q.y, q.z, q.w]); I('iT', [1, 1, 1, .3]); i.instanceCount = 1; return i }
-  const mesh = new Mesh(one(g), m.color), group = new Group(); mesh.frustumCulled = false; mesh.userData.depth = m.depth; group.add(mesh)
-  for (const [x, yy, z, r] of [[.2, .4, 4.2, .75], [.2, .35, 5.3, .45], [0, .1, 2, .30], [0, .1, .5, .30], [0, .1, -1, .30], [0, .1, -2.6, .28]]) { v.set(x, yy, z).applyQuaternion(q).add(P); col.add({ x: v.x, y: v.y, z: v.z, r }) }
-  return { group, mesh, at: P, q, show(d: number) { mesh.visible = d < 130 } }
+  const g = skeleton().build(), bone = setMat(st, `float a1=T3(uTA,vOb,tw,1.6).a, a2=T3(uTA,vOb,tw,.35).a, a3=T3(uTA,vOb,tw,5.5).a; n=normalize(ng+N3(vOb,tw,1.6)*.55+N3(vOb,tw,5.5)*.45*smoothstep(9.,2.,dist)); alb*=vec3(.94,.88,.88)*(.30+.55*a1+.35*a3); float pit=smoothstep(.36,.20,a3); alb*=1.-.45*pit; alb=mix(alb,vec3(.42,.26,.12)*(.4+a1),smoothstep(.52,.70,a2)*.55); float low=smoothstep(1.1,.0,vLo.y+a2*.9-.45); alb=mix(alb,vec3(.78,.78,.74)*(.5+.6*a1),low*.45); ao*=.5+.5*a1; rough=.62; trans=.10; emis=vec3(.06,.50,.46)*low*smoothstep(.50,.80,a1)*(.05+.35*min(wake(vWp),1.4));`, { tex: 'sponge', head: WAKE })
+  st.add([simplify(g, .016), simplify(g, .045), simplify(g, .13)], [{ p: P, q }], bone, [2.5, 16, 130])
+  const mat = setMat(st, /* glsl */ `vec3 ng=normalize(vN), w=triW(ng); float r=length(vUv), a1=T3(uTA,vWp,w,.55).a, a2=T3(uTA,vWp,w,.11).a, a3=T3(uTA,vWp,w,2.6).a; float m=smoothstep(.95,.25,r+(a2-.5)*1.3+(a1-.5)*.35); vec3 n=normalize(ng+N3(vWp,w,.55)*.5+N3(vWp,w,2.6)*.4); vec3 alb=mix(vec3(.030,.030,.034),mix(vec3(.72,.73,.66),vec3(.62,.44,.18),smoothstep(.45,.68,a2+.2*a3)),smoothstep(.38,.62,a1*.6+a3*.45))*(.5+.8*a3); float dark=smoothstep(1.,.55,r+(a2-.5)*.8); Surf s; s.albedo=alb; s.n=n; s.rough=.8; s.metal=0.; s.ao=.4+.6*a1; s.trans=0.; s.irid=0.; s.sheen=0.; s.emis=vec3(0.); float al=max(m,dark*.55); vec3 col=local(s,vWp)*1.2+alb*ambientAt(vWp,n)*s.ao+vec3(.04,.55,.50)*m*smoothstep(.55,.85,a3)*(.03+.5*min(wake(vWp),1.4)); o=vec4(applyWater(col,vWp)*al,al);`, { blend: 'over', head: WAKE }); st.add([skin(f, P.x, P.z, 11, 56, .02)], [{ p: new Vector3() }], mat, [60], { order: 5 })
+  st.dome.set(.030, .090, .125); const L = (i: number, x: number, h: number, z: number, w: number, c: V3) => { v.set(x, h, z).applyQuaternion(q).add(P); st.lamp(i, v.x, v.y, v.z, w, c) }; L(0, 0, 1.2, 1.2, 7, [.18, .85, .78]); L(1, 0, 1, -2.4, 6, [.16, .70, .85]); L(2, .2, .5, 4.6, 5, [.25, .85, .65]); L(3, 2.6, 2.6, 3, 9, [.12, .40, .60]); L(4, -4, 3, -3, 9, [.12, .38, .60])
+  for (let i = 0; i < 90; i++) { const a = r() * TAU, d = 5 + Math.abs(r.gauss()) * 6, p = f.surface(P.x + Math.cos(a) * d, P.z + Math.sin(a) * d, new Vector3()), k = r(); st.grow(k < .55 ? 'glowpen' : k < .85 ? 'basket' : 'whip', p, UP, r.range(.35, 1), 0) }
+  for (const [x, yy, z, R] of [[.2, .4, 4.2, .75], [.2, .35, 5.3, .45], [0, .1, 2, .30], [0, .1, .5, .30], [0, .1, -1, .30], [0, .1, -2.6, .28]]) { v.set(x, yy, z).applyQuaternion(q).add(P); col.add({ x: v.x, y: v.y, z: v.z, r: R }) }
+  return { group: st.group, at: P, q, stage: st }
 }

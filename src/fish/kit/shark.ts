@@ -57,28 +57,33 @@ export function sharkMesh(sp: SharkSpec, q = 1) {
   if (H) { // cephalofoil: a wing-shaped head with eyes at the tips
     const NX = n(46, 8), NC = n(22, 4)
     for (const side of [1, -1]) b.grid(NX, NC, (u, v) => {
-      const x = (u * 2 - 1), ax = Math.abs(x), front = H.z + .010 - .034 * ax ** 2.2 + .0055 * Math.cos(ax * PI * 3) * (1 - ax), chord = lerp(.092, .040, smooth(0, .55, ax)) * Math.pow(Math.max(1 - ax ** 8, 0), .5) + .0006
+      const x = (u * 2 - 1), ax = Math.abs(x), front = H.z + .010 - .034 * ax ** 2.2 + .0075 * Math.cos(ax * PI * 3.1) * (1 - .75 * ax), chord = lerp(.092, .040, smooth(0, .55, ax)) * Math.pow(Math.max(1 - ax ** 8, 0), .5) + .0006
       const c = 1 - (1 - v) ** 1.0, z = front - chord * c, th = H.th * Math.sqrt(Math.max(4 * c * (1 - c), 0)) ** .9 * lerp(1.25, .82, smooth(0, .5, ax)) * Math.pow(Math.max(1 - ax ** 6, 0), .5)
       return { p: [x * H.w, .002 + side * th - .006 * ax * ax, z], uv: ruv(side > 0 ? SR.hammerT : SR.hammerB, u, v), part: PART.extra, s: .02, pt: [ax, v, 0, side] }
     }, { flip: side < 0 })
-    for (const sd of [1, -1]) eye(b, { center: [-sd * H.w * .972, -.004, H.z - .040], normal: [-sd, .04, .12], radius: sp.eye.r, bulge: .7, rect: SR.eye, seg: n(24, 6), s: .02 })
+    for (const sd of [1, -1]) eye(b, { center: [-sd * H.w * .962, -.004, H.z - .040], normal: [-sd, .04, .12], radius: sp.eye.r, bulge: .7, rect: SR.eye, seg: n(24, 6), s: .02 })
   } else for (const sd of [1, -1]) { const ph = sd * sp.eye.a / 180 * PI, nn = norm(sp.eye.s, ph); eye(b, { center: v3.mad(surf(sp.eye.s, ph), nn, -.0010), normal: v3.norm([nn[0], nn[1] * .5, nn[2] + .1]), radius: sp.eye.r, bulge: .5, rect: SR.eye, seg: n(24, 6), s: sp.eye.s }) }
   return b.build()
 }
 const f = (x: number) => (x < 0 ? `(${x.toFixed(5)})` : x.toFixed(5))
 export const sharkPaint = (sp: SharkSpec, col: { back: string; flank: string; belly: string; line: number; tip?: string; tipAmt?: string; extra?: string; iris: string }) => /* glsl */ `
 void paint(Pt p, inout Sk k){
-  vec3 back=${col.back}, flank=${col.flank}, belly=${col.belly}; vec3 P=p.p; float sd=uSeed*3.1; float n1=fbm(P*18.+sd,4), n2=fbm(P*80.+sd,4), n3=vnoise(P*1900.);
+  vec3 back=${col.back}, flank=${col.flank}, belly=${col.belly}; vec3 P=p.p; float sd=uSeed*3.1; float n1=fbm(P*18.+sd,4), n2=fbm(P*80.+sd,4), n3=vnoise(P*640.);
   k.h=.00005*n3+.00012*n2; k.rough=.42+.08*n2; float a=p.b*180., s=p.a; float tip=0.; vec3 tc=${col.tip ?? 'vec3(.012)'};
-  if(p.part==7){ float r=length(vec2(p.a,p.b)); vec3 ir=${col.iris}*(.5+.7*vnoise(vec2(atan(p.b,p.a)*12.,r*6.))); float pu=length(vec2(p.a*1.9,p.b*.95)); k.col=mix(vec3(.002),ir,smoothstep(.55,.62,pu)); k.col=mix(k.col,vec3(.02),smoothstep(.84,.97,r)); k.rough=.05; k.h=0.; k.metal=.3*smoothstep(.6,.7,pu); k.ao=1.-.5*smoothstep(.85,1.1,r); return; }
-  if(p.part==9){ vec3 c=p.side>0.?mix(flank,back,.7+n1*.5):belly*(.95+.1*n1); float ln=smoothstep(.35,.0,abs(p.b-.06)); c=mix(c,flank,ln*.4); if(p.side<0.){ vec2 h=vec2(p.a*46.,p.b*9.); float po=smoothstep(.22,.12,length(fract(h)-.5))*step(.35,hash12(floor(h))); c=mix(c,vec3(.06),po*.55); } k.col=c; return; }
+  if(p.part==7){ float r=length(vec2(p.a,p.b)); float an=atan(p.b,p.a); vec3 ir=${col.iris}*(.20+.56*vnoise(vec2(an*17.,r*7.)))*mix(.30,1.,smoothstep(.75,-.35,p.b)); float pu=length(vec2(p.a*1.75,p.b*.92)); k.col=mix(vec3(.002),ir,smoothstep(.52,.62,pu)); k.col=mix(k.col,vec3(.018,.018,.020),smoothstep(.70,.90,r)); k.rough=.05; k.h=0.; k.metal=.35*smoothstep(.6,.7,pu)*(1.-smoothstep(.7,.85,r)); k.ao=1.-.5*smoothstep(.85,1.1,r); return; }
+  ${sp.hammer ? /* glsl */ `if(p.part==9){ vec3 c=p.side>0.?mix(flank,back,.55+n1*.8)*(.92+.3*n2):belly*(.93+.16*n1); float ng=exp(-pow((p.b-.055)/.030,2.))*smoothstep(.60,.70,p.a)*(1.-smoothstep(.86,.92,p.a)); c*=1.-.75*ng; k.ao*=1.-.4*ng; // long nostril groove
+    float ln=smoothstep(.35,.0,abs(p.b-.06)); c=mix(c,flank,ln*.4); if(p.side<0.){ vec3 h=worley(P.xz*330.,.9); float po=smoothstep(.26,.10,h.x)*step(.40,h.z)*smoothstep(-.1,.25,n1+.12); c=mix(c,vec3(.09),po*.45); } k.col=c; return; }` : ''}
   if(p.part==0){
-    float w=${f(col.line)}+7.*fbm(vec3(s*14.,sd,2.),3)+4.*n1; float bl=smoothstep(w-5.,w+7.,a); vec3 c=mix(back,flank,smoothstep(20.,95.,a)*.75+n1*.35); 
+    float cl=fbm(P*vec3(9.,9.,5.)+sd+7.,4), w=${f(col.line)}+9.*cl+4.*n1; float bl=smoothstep(w-5.,w+7.,a); vec3 c=mix(back,flank,smoothstep(20.,95.,a)*.75+n1*.35); 
+    c*=.90+.42*cl+.16*n2; c*=1.-.17*smoothstep(.16,.30,n2)*smoothstep(110.,60.,a); // dusky clouds and freckles
+    c=mix(c,flank*1.35,smoothstep(.09,.0,abs(cl+.06))*.13*smoothstep(35.,85.,a));
+    vec2 sq=rot2(.35*p.side+.5)*vec2(s*26.,a*1.9); float scr=smoothstep(.955,.988,vnoise(vec3(sq,sd+p.side*3.)))*smoothstep(-.12,.14,cl); c=mix(c,flank*2.1,scr*.55); k.h-=.0002*scr;
     ${col.extra ?? ''}
     c=mix(c,belly*(.94+.12*n1),bl); float ga=smoothstep(${f(sp.gills.a0)},${f(sp.gills.a0 + 10)},a)*(1.-smoothstep(${f(sp.gills.a1 - 10)},${f(sp.gills.a1)},a)); float g=0.; for(int i=0;i<${sp.gills.n};i++){ float gx=s-(mix(${f(sp.gills.s0)},${f(sp.gills.s1)},float(i)/${f(sp.gills.n - 1)})+.005*cos((a-90.)/35.)); g+=exp(-gx*gx/(.0017*.0017)); } c*=1.-.78*sat(g*ga); k.ao*=1.-.5*sat(g*ga);
-    float er=length(vec2((s-${f(sp.eye.s)})/.0125,(a-${f(sp.eye.a)})/11.)); ${sp.hammer ? '' : 'c*=mix(.45,1.,smoothstep(.75,1.3,er));'}
+    vec2 nq=vec2((s-.024)/.0052,(a-116.)/6.); float no=sat(1.4-length(nq*vec2(1.,1.+.6*nq.x))); ${sp.hammer ? '' : 'c=mix(c,vec3(.03,.025,.025),smoothstep(.25,.95,no)*.75); k.ao*=1.-.5*no;'} // nostril
+    float er=length(vec2((s-${f(sp.eye.s)})/.0125,(a-${f(sp.eye.a)})/11.)); ${sp.hammer ? '' : 'c*=mix(.40,1.,smoothstep(.70,1.35,er)); k.h+=.0004*exp(-pow((er-1.35)/.22,2.));'}
     float u=(180.-a)/180.*PI*${f(curve(sp.wid)(sp.mouth.s + .02))}; float mz=${f(sp.mouth.s)}+${f(sp.mouth.len)}*pow(u/${f(sp.mouth.w)},2.); float m=exp(-pow((s-mz)/.0026,2.))*(1.-smoothstep(${f(sp.mouth.w * .85)},${f(sp.mouth.w * 1.05)},u))*step(90.,a); c=mix(c,vec3(.05,.02,.02),m*.9); k.ao*=1.-.6*m;
     float ll=exp(-pow((a-72.)/1.0,2.))*smoothstep(.25,.3,s); c*=1.-.10*ll; vec2 po=vec2(s*150.,a*.55); float dots=smoothstep(.22,.1,length(fract(po)-.5))*step(.72,hash12(floor(po)))*smoothstep(.12,.05,s); c*=1.-.55*dots; k.col=c; return;
   }
-  bool under=(p.part==5||p.part==6)&&p.side<0.; vec3 c=mix(back,flank,.35+n1*.6); if(under) c=belly*(.95+.1*n1); if(p.part==6||p.part==3) c=mix(c,belly,.45); float t=p.a, r=p.b; tip=${col.tipAmt ?? '0.'}; if(p.part==4) c=mix(c,flank*1.15,smoothstep(.35,.1,r)*.5); c=mix(c,tc,sat(tip)); c=mix(c,back*.7,smoothstep(.8,1.,t)*.4); k.h+=.0002*finRays(r,t,30.,.5).x*smoothstep(.4,.9,t); k.col=c; k.trans=.08*smoothstep(.6,1.,t);
+  bool under=(p.part==5||p.part==6)&&p.side<0.; vec3 c=mix(back,flank,.35+n1*.6); if(under) c=belly*(.95+.1*n1); if(p.part==6||p.part==3) c=mix(c,belly,.45); float t=p.a, r=p.b; tip=${col.tipAmt ?? '0.'}; if(p.part==4) c=mix(c,flank*1.15,smoothstep(.35,.1,r)*.5); c=mix(c,tc,sat(tip)); c*=.90+.45*n1+.12*n2; c=mix(c,back*.7,smoothstep(.8,1.,t)*.4); k.col=c; k.trans=.08*smoothstep(.6,1.,t);
 }`

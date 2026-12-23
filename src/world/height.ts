@@ -1,4 +1,4 @@
-import { FloatType, RedFormat, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, type PerspectiveCamera, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
+import { FloatType, RedFormat, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, NearestFilter, type PerspectiveCamera, type ShaderMaterial, UnsignedByteType, Vector3, WebGLRenderer, WebGLRenderTarget } from 'three'
 import { GLSL_NOISE } from '../core/glsl'
 import { blit, fsMat } from '../core/fsquad'
 import { clamp, lerp } from '../core/math'
@@ -19,6 +19,12 @@ export const PLACES = {
   blue: { name: 'The Big Blue', x: 340, z: -20, r: 95, d: 18 },
   gate: { name: 'The Golden Reef', x: 190, z: -430, r: 95, d: 20 },
   fall: { name: 'The Whale Fall', x: 531, z: 236, r: 26, d: 146 },
+  vault: { name: 'The Hall of Light', x: -190, z: -372, r: 46, d: 18 },
+  court: { name: 'The Court of Giants', x: -90, z: 455, r: 40, d: 17 },
+  plane: { name: 'The Flying Boat', x: -335, z: -285, r: 32, d: 13 },
+  spa: { name: 'The Cleaning Station', x: 112, z: -212, r: 26, d: 12 },
+  brine: { name: 'The Lake Below the Sea', x: 338, z: 262, r: 46, d: 134 },
+  vents: { name: 'The Warm Chimneys', x: 372, z: 424, r: 46, d: 146 },
 } as const
 export type PlaceId = keyof typeof PLACES
 const P = (k: PlaceId) => `vec2(${PLACES[k].x.toFixed(1)},${PLACES[k].z.toFixed(1)})`
@@ -87,6 +93,21 @@ vec4 field(vec2 p){
       h=mix(h,L,m); rock=mix(rock,gr,m); reef=mix(reef,rf,m); plant=mix(plant,gp,m); } }
   // a level bed of dark ooze where something great came to rest
   { float m=1.-smoothstep(21.,48.,length(p-${P('fall')})); h=mix(h,-146.+n1*1.2,m); rock*=1.-m; reef*=1.-m; plant*=1.-m; }
+  // a sinkhole older than the sea above it, with three ways in; its roof is a mesh (places/vault.ts)
+  { vec2 q=p-${P('vault')}; float d=length(q); if(d<120.){ vec2 u=q/max(d,.1); float v=0.; for(int i=0;i<3;i++){ float a=i==0?.42:i==1?2.35:4.45; v=max(v,smoothstep(.80,.955,dot(u,vec2(cos(a),sin(a)))+n2*.05)); }
+    float s0=mix(h,-12.5+n1*2.+n2*1.5,1.-smoothstep(52.,92.,d+n1*14.)), ramp=-27.+15.*smoothstep(38.,88.,d+n2*4.); h=mix(s0,min(s0,ramp),v*smoothstep(104.,80.,d)); float in_=1.-smoothstep(38.,45.,d+n2*3.);
+    float r1=length(q-vec2(5.,-3.)); h=mix(h,-27.+n2*1.5+4.8*exp(-r1*r1/80.)+(worley(p*.22,1.).x<.3?.5:0.),in_); float k=1.-smoothstep(46.,96.,d); rock=mix(rock,(1.-v)*.9,k*(1.-in_)); rock=mix(rock,.75*exp(-r1*r1/110.),in_); reef*=1.-max(in_,v*k); reef=max(reef,.75*k*(1.-in_)*(1.-v)*smoothstep(44.,52.,d)); plant*=1.-k; } }
+  // a level court on the plain behind the wreck
+  { float d=length(p-${P('court')}); float m=1.-smoothstep(33.,74.,d+n1*16.); h=mix(h,-20.4+n2*mix(.12,1.,smoothstep(20.,36.,d)),m); rock*=1.-m; reef*=1.-m; plant=mix(plant,smoothstep(.02,.2,n2+n1*.5)*smoothstep(25.,34.,d),m); }
+  // a hollow in the sand where a tired machine lay down
+  { float d=length(p-${P('plane')}); float m=1.-smoothstep(20.,60.,d+n1*14.); h=mix(h,-17.6+n2*1.1,m); rock*=1.-m*.95; reef*=1.-m*.9; plant=mix(plant,smoothstep(.05,.25,n2+n1*.6)*smoothstep(12.,22.,d),m); }
+  // a theatre on the lip of the wall
+  { float d=length(p-${P('spa')}); float m=1.-smoothstep(13.,36.,d+n2*8.); h=mix(h,-17.+n2*.8,m); rock*=1.-m; reef*=1.-m; plant*=1.-m; }
+  // brine heavier than the sea lies in a basin with a shore of its own, and a smaller one above it
+  { vec2 q=p-${P('brine')}; float d=length(q); float m=1.-smoothstep(42.,88.,d+n1*20.); if(m>0.){ float a=atan(q.y,q.x), ds=d+n2*9.+2.8*sin(a*3.+1.)+1.5*sin(a*5.); float L=-134., g=mix(L-3.,L+.55,smoothstep(17.,27.,ds)); g+=smoothstep(28.,46.,ds)*(2.4+n2*2.);
+    float dl=length((q-vec2(-29.,11.))*vec2(1.,.85))+n2*4.; g=mix(g,L+5.6,1.-smoothstep(11.5,16.5,dl)); g-=1.5*(1.-smoothstep(6.,8.6,dl)); float lip=1.-smoothstep(1.2,2.6,length((q-vec2(-20.8,8.2))*vec2(.35,1.))); g=mix(g,min(g,L+4.75),lip*step(dl,13.)); h=mix(h,g,m); rock=mix(rock,smoothstep(10.,13.,dl)*(1.-smoothstep(16.,19.,dl))*.95,m); reef*=1.-m; plant*=1.-m; } }
+  // where the seabed was torn, and healed badly: pillows of lava round a fissure
+  { vec2 q=p-${P('vents')}; float d=length(q); float m=1.-smoothstep(34.,82.,d+n1*20.); if(m>0.){ float ax=dot(q,vec2(.8,.6)), ay=dot(q,vec2(-.6,.8)); vec3 w=worley(p*.30,1.), w1=worley(p*.62+9.,1.); float g=-150.+n2*2.2+4.5*exp(-d*d/360.); g-=3.4*exp(-pow((ay+n2*7.-3.)/2.6,2.))*(1.-smoothstep(20.,44.,abs(ax))); g+=((.60-w.x)*1.5+(.5-w1.x)*.5)*(1.-smoothstep(20.,48.,d)); h=mix(h,g,m); rock=mix(rock,.96*(1.-smoothstep(26.,50.,d+n2*10.)),m); reef*=1.-m; plant*=1.-m; } }
   // the edge of the map sinks into open blue
   float far=smoothstep(600.,745.,length(p-vec2(10.,0.))); h=mix(h,-170.+n1*22.,far); rock*=1.-far*.6; reef*=1.-far; plant*=1.-far;
   h+=n3*mix(.10,.65,rock)*(.6+.4*rk);
@@ -113,7 +134,7 @@ void main(){ ivec2 P=ivec2(gl_FragCoord.xy); vec2 p=(vUv-.5)*${WORLD.toFixed(1)}
   o=t; }`
 
 /** The seabed most recently built, for materials that blend into it, and the camera the world was last drawn for, so the ground can skip what is behind it. */
-export const SEABED: { field?: Field; view?: PerspectiveCamera } = {}
+export const SEABED: { field?: Field; view?: PerspectiveCamera; /** the skin of real rock, for anything carved by hand */ rock?: { color: ShaderMaterial; depth: ShaderMaterial } } = {}
 export class Field {
   /** plain heights as drawn (h0), the same with rock relief smoothed in (h), masks (m) */
   h0: Float32Array; h: Float32Array; m: Uint8Array; res: number
@@ -145,6 +166,11 @@ export class Field {
   }
   /** Seabed height, cheap: what is drawn, with the finest cracks and ripples smoothed over (rarely more than 20 cm off). */
   at(x: number, z: number) { return this.tap(this.h, x, z) }
+  private roof = new Float32Array(512 * 512).fill(-1e9)
+  /** Something solid stands here, reaching up to y. */
+  raise(x: number, z: number, r: number, y: number) { const c = WORLD / 512, R = this.roof; for (let i = Math.max(0, Math.floor((x - r + HALF) / c)); i <= Math.min(511, (x + r + HALF) / c); i++) for (let j = Math.max(0, Math.floor((z - r + HALF) / c)); j <= Math.min(511, (z + r + HALF) / c); j++) if (y > R[j * 512 + i]) R[j * 512 + i] = y }
+  /** Seabed height including rocks and reefs standing on it, roughly: for things that swim over the top. */
+  over(x: number, z: number) { const c = WORLD / 512, i = clamp(Math.floor((x + HALF) / c), 0, 511), j = clamp(Math.floor((z + HALF) / c), 0, 511); return Math.max(this.at(x, z), this.roof[j * 512 + i]) }
   /** The surface that is drawn above the plain field at x,z — leaning out where the rock is steep. */
   surface(x: number, z: number, o = new Vector3()) {
     const R = this.res, fx = clamp((x / WORLD + .5) * R - .5, 1, R - 2.001), fz = clamp((z / WORLD + .5) * R - .5, 1, R - 2.001), i = fx | 0, j = fz | 0, u = fx - i, v = fz - j, k = j * R + i, h = this.h0, m = this.m, c = R / WORLD * .5

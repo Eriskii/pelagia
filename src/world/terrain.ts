@@ -1,9 +1,11 @@
-import { DynamicDrawUsage, Float32BufferAttribute, FrontSide, Frustum, GLSL3, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, NoBlending, PerspectiveCamera, ShaderMaterial, Uint16BufferAttribute, Vector3, Vector4 } from 'three'
+import { BufferGeometry, DynamicDrawUsage, Float32BufferAttribute, FrontSide, Frustum, GLSL3, Group, InstancedBufferAttribute, InstancedBufferGeometry, Matrix4, Mesh, NoBlending, PerspectiveCamera, ShaderMaterial, Uint16BufferAttribute, Vector3, Vector4 } from 'three'
 import { GLSL_NOISE } from '../core/glsl'
 import { GLSL_WATER, W } from '../water/optics'
 import { GLSL_FIELD, HALF, SEABED, WORLD, type Field } from './height'
 import { GLSL_GROUND } from './ground'
 import type { Tiles } from './tiles'
+import { GLSL_SKIN, type Skins } from './skin'
+import { SHADOW_VP } from '../fish/kit/material'
 
 /** Colour of living reef: sites are bleached until their wave of colour has passed. Shared by terrain and corals. */
 export const LIFE = { uSites: { value: [...Array(14)].map(() => new Vector4(0, 0, 0, 0)) } }
@@ -15,13 +17,13 @@ vec2 lifeAt(vec2 p){ float l=1., f=0.; for(int i=0;i<14;i++){ vec4 s=uSites[i]; 
 /* The ground is a quadtree of small patches: about the same number of triangles per degree of view, wherever you look.
    Vertices slide onto their parent's grid as they near the end of a level's range, so levels meet without cracks or pops. */
 const Q = 16, LEAF = .75, DEPTH = 11   // quads per patch side; a level-0 node is .75 m and holds 2×2 patches of 2.3 cm quads
-export function makeTerrain(f: Field, t: Tiles, detail = 1) {
+export function makeTerrain(f: Field, t: Tiles, k: Skins, detail = .82) {
   const pos: number[] = [], idx: number[] = []
   for (let j = 0; j <= Q; j++) for (let i = 0; i <= Q; i++) pos.push(i, 0, j)
   for (let j = 0; j < Q; j++) for (let i = 0; i < Q; i++) { const a = j * (Q + 1) + i, b = a + 1, c = a + Q + 1, d = c + 1; (i + j) & 1 ? idx.push(a, c, b, b, c, d) : idx.push(a, c, d, a, d, b) }
   const CAP = 5000, inst = new Float32Array(CAP * 4), geo = new InstancedBufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(pos, 3)); geo.setIndex(new Uint16BufferAttribute(idx, 1))
   const at = new InstancedBufferAttribute(inst, 4); at.setUsage(DynamicDrawUsage); geo.setAttribute('iN', at); geo.instanceCount = 0
-  const uH = { value: 0 }, shared = { ...W, ...LIFE, uH, uHT: { value: f.hTex }, uNT: { value: f.nTex }, uMT: { value: f.mTex }, uRA: { value: f.rel.a }, uRB: { value: f.rel.b }, uRC: { value: f.rel.c }, uSandA: { value: t.sand.a }, uSandN: { value: t.sand.n }, uRockA: { value: t.rock.a }, uRockN: { value: t.rock.n }, uRubA: { value: t.rubble.a }, uRubN: { value: t.rubble.n } }
+  const uH = { value: 0 }, shared = { ...W, ...LIFE, uH, uHT: { value: f.hTex }, uNT: { value: f.nTex }, uMT: { value: f.mTex }, uRA: { value: f.rel.a }, uRB: { value: f.rel.b }, uRC: { value: f.rel.c }, uSandA: { value: t.sand.a }, uSandN: { value: t.sand.n }, uGA: { value: k.a }, uGN: { value: k.n }, uRubA: { value: k.rubble.a }, uRubN: { value: k.rubble.n } }
   const vert = /* glsl */ `
     in vec4 iN; uniform vec3 uCam; uniform float uH; out vec3 vW; out vec3 vB;
     ${GLSL_FIELD}
@@ -37,7 +39,8 @@ export function makeTerrain(f: Field, t: Tiles, detail = 1) {
     ${GLSL_FIELD}
     ${GLSL_GROUND}
     ${GLSL_LIFE}
-    uniform sampler2D uRB,uRC,uSandA,uSandN,uRockA,uRockN,uRubA,uRubN; in vec3 vW, vB; out vec4 o;
+    ${GLSL_SKIN}
+    uniform sampler2D uRB,uRC,uSandA,uSandN,uRubA,uRubN; in vec3 vW, vB; out vec4 o;
     vec3 sq(vec3 c){ return c*c; }
     void main(){
       vec3 p=vW; vec2 q=vB.xz; float b=vB.y, dist=distance(p,uCam); vec2 uv=fieldUV(q); vec4 nt=texture(uNT,uv), mt=texture(uMT,uv); vec2 g0=nt.xy; float sl=length(g0), m=mt.r, pl=mt.b*2.-1., k=gkind(q), fw=max(length(dFdx(p)),length(dFdy(p)));
@@ -59,41 +62,32 @@ export function makeTerrain(f: Field, t: Tiles, detail = 1) {
       // ---- fine surface detail
       vec4 sa=texture(uSandA,q*.53), sn=texture(uSandN,q*.53); 
       vec3 Nr=normalize(vec3(-g0.x-gr.x,1.,-g0.y-gr.y)); if(cs>.01){ Nr=normalize(Nr-cs*cg*(.35+.65*(1.-Nr.y))); }
-      vec3 aw=pow(abs(Nr),vec3(5.)); aw/=aw.x+aw.y+aw.z; float edge=(rk-sd)*(1.+cs*4.)+cs*.5; float w0=max(.018,fw*.7);
+      vec3 dpx=dFdx(p), dpy=dFdy(p); float edge=(rk-sd)*(1.+cs*4.)+cs*.5; float w0=max(.018,fw*.7);
       vec3 alb=vec3(0.), n=vec3(0.,1.,0.); float rough=.9, ao=1., stone=0.; vec2 life=lifeAt(p.xz);
       float cav=sat((r0+.62)*1.05); cav=mix(cav,sat(.55+cl*.75),cs); // how deep in a crack we are
       vec3 rc=vec3(0.); vec3 rn=Nr; float rh=.5, rr=.9, rao=1.;
       if(edge>-.09-w0){
-        vec3 c=vec3(0.), dn=vec3(0.); rh=0.; rr=0.; rao=0.; const float S=.385;
-        for(int i=0;i<3;i++){ float w=i==0?aw.x:i==1?aw.y:aw.z; if(w<.06) continue; vec2 u=(i==0?p.zy:i==1?p.xz:p.xy)*S; vec4 A=texture(uRockA,u), B=texture(uRockN,u); vec2 g=(B.xy-.5)*2.; float fine=smoothstep(7.,2.,dist)*step(.45,w); vec3 al=sq(A.rgb);
-          if(fine>0.){ vec4 A2=texture(uRockA,u*4.37+.3), B2=texture(uRockN,u*4.37+.3); al*=mix(vec3(1.),A2.a*A2.a*3.2*vec3(1.)+.25,fine*.6); g+=(B2.xy-.5)*1.5*fine; }
-          c+=w*al; rh+=w*A.a; rr+=w*B.z; rao+=w*B.w; dn+=w*(i==0?vec3(0.,g.y,g.x):i==1?vec3(g.x,0.,g.y):vec3(g.x,g.y,0.)); }
-        rn=normalize(Nr+dn*1.05); rc=c;
-        stone=smoothstep(-w0,w0,edge+(rh-.5)*.10-(sa.a-.5)*.03);
+        vec2 z=vec2(texture(uRA,q*.0137+vec2(.1,b*.004)).r+.62,texture(uRA,GM*q*.031+vec2(b*.011,.6)).b*.5+.5); Skin k0=rockSkin(p,Nr,cav,mt.g,smoothstep(.05,.45,-pl),sat(z),dist,dpx,dpy);
+        rc=k0.c; rh=k0.h; rr=k0.r; rao=k0.ao; rn=normalize(Nr+k0.dn*.95); stone=smoothstep(-w0,w0,edge+(rh-.5)*.10-(sa.a-.5)*.03);
       }
       vec3 Ns=normalize(vec3(-g0.x-gs.x,1.,-g0.y-gs.y));
       if(stone<.995){ // ---- sand, its shells, and drifts of broken coral
-        vec4 sb=texture(uSandA,GM*q*.071+.3); float big=texture(uRA,q*.0113).b; vec3 c=sq(sa.rgb)*mix(.80,1.16,sb.a); c=mix(c,c*vec3(1.06,.96,.84),sat(big+.4)*.6);
+        vec4 sb=texture(uSandA,GM*q*.071+.3); float big=texture(uRA,q*.0113).b; vec3 c=sq(sa.rgb)*mix(.56,.84,sb.a); c=mix(c,c*vec3(1.06,.96,.84),sat(big+.4)*.6);
         c*=mix(1.,.80+.40*rip,ex); c=mix(c,c*vec3(.74,.70,.66),ex*smoothstep(.22,.0,rip)*.55);                   // dark grains gather in the troughs
         vec3 N=normalize(Ns+vec3((sn.x-.5)*1.5,0.,(sn.y-.5)*1.5)); float r=sn.z, a=mix(1.,sn.w,.8)*mix(1.,.72+.42*rip,ex*.8);
         float ru=smoothstep(.55,.05,-edge)*smoothstep(-.45,.35,big+.25)*.85+smoothstep(.18,.55,texture(uRA,q*.0171+.4).r+.62+mt.r*.5)*smoothstep(.02,.2,m+mt.g*.3)*.7; ru*=smoothstep(-90.,-60.,b)*(1.-smoothstep(-1.,.5,b));
-        if(ru>.02){ vec2 u=GM*q*.60; vec4 R=texture(uRubA,u), T=texture(uRubN,u); float k2=smoothstep(-.03,.05,R.a-.98+ru*.72); vec3 rb=sq(R.rgb); c=mix(c*(1.-.48*smoothstep(-.16,.0,R.a-.98+ru*.72)),rb*(.62+.55*sat((R.a-.98+ru*.72)*2.2)),k2); N=normalize(mix(N,normalize(Ns+vec3(T.x-.5,0.,T.y-.5)*3.6),k2)); a=mix(a,T.w,k2); }
+        if(ru>.02){ vec2 u=GM*q*.60; vec4 R=texture(uRubA,u), T=texture(uRubN,u); float k2=smoothstep(-.02,.03,R.a-.98+ru*.80); vec3 rb=sq(R.rgb); c=mix(c*(1.-.45*smoothstep(-.14,.0,R.a-.98+ru*.80)),rb*(.72+.4*sat((R.a-.98+ru*.80)*2.2)),k2); N=normalize(mix(N,normalize(Ns*.35+vec3(T.x*2.-1.,sqrt(max(.02,1.-dot(T.xy*2.-1.,T.xy*2.-1.))),T.y*2.-1.)),k2)); a=mix(a,T.w,k2); }
         c*=mix(vec3(1.),vec3(.50,.47,.50),smoothstep(-55.,-120.,p.y));
         if(p.y>-.4){ float wet=smoothstep(1.7,.1,p.y+sa.a*.5); c*=mix(1.,.55,wet); r=mix(r,.25,wet*.6); }
         a*=1.-.45*smoothstep(.10,.0,-edge)*(1.-stone);
         alb=c; n=N; rough=r; ao=a;
       }
       if(stone>.005){ // ---- rock: bare on the edges, crusted on the crowns, dark in the cracks
-        float mac=texture(uRA,q*.0137+vec2(.1,b*.004)).r+.62, mac2=texture(uRA,q*.031+vec2(b*.011,.6)).b*.5+.5; float l0=lum(rc); vec3 c=rc;
-        float liv=mt.g*smoothstep(-75.,-28.,p.y);
-        c=mix(c,mix(vec3(l0)*vec3(1.12,1.04,.86),c,.55),smoothstep(.35,.75,mac2)*.8);                                 // some stretches are plainer
-        c=mix(c,c*mix(vec3(1.12,.92,.96),vec3(.90,1.04,.80),smoothstep(.2,.8,mac)),.75);                                // pink heights, olive hollows
-        c*=mix(vec3(.30,.27,.30),vec3(1.12),smoothstep(.0,.75,cav)); c=mix(c,vec3(l0*1.5+.05)*vec3(1.05,1.,.88),smoothstep(.80,1.15,cav)*.38);
-        c=mix(mix(vec3(l0)*vec3(1.05,1.,.86),c,.45)*.92,c,sat(liv*1.4+.1));
-        vec3 dead=vec3(l0)*vec3(1.85,1.9,1.85)+.10; c=mix(dead*mix(.35,1.,smoothstep(0.,.7,cav)),c,mix(1.,life.x,mt.g)); c=mix(c,c*vec3(.55,.62,.72),smoothstep(-45.,-120.,p.y));
+        float l0=lum(rc); vec3 c=rc*mix(mix(vec3(.46,.42,.44),vec3(.62,.58,.60),cs),vec3(1.10),smoothstep(.0,.65,cav)); c=mix(c,vec3(l0*1.35+.03)*vec3(1.05,1.,.88),smoothstep(.85,1.15,cav)*.22);
+        vec3 dead=vec3(l0)*vec3(1.85,1.9,1.85)+.10; c=mix(dead*mix(.35,1.,smoothstep(0.,.7,cav)),c,mix(1.,life.x,mt.g)); 
         float dust=smoothstep(.72,.95,rn.y)*smoothstep(.28,.0,edge)*(1.-cs); c=mix(c,vec3(.52,.45,.33)*(.7+.5*sa.a),dust*.55);      // sand dusted over the lowest stones
         if(p.y>-.6){ float wet=smoothstep(2.4,.3,p.y); c=mix(c,srgb(0x8A8274)*(.45+rh),smoothstep(-.4,1.2,p.y)*.8); c*=mix(1.,.45,wet); rr=mix(rr,.35,wet); }
-        float a=mix(1.,rao,.85)*mix(.32,1.,smoothstep(-.05,.62,cav));
+        float a=mix(1.,rao,.85)*mix(mix(.38,.55,cs),1.,smoothstep(-.05,.62,cav));
         alb=mix(alb,c,stone); n=normalize(mix(n,rn,stone)); rough=mix(rough,rr,stone); ao=mix(ao,a,stone);
       }
       ao*=mix(1.,.55+.45*nt.z,cs);
@@ -128,4 +122,13 @@ export function makeTerrain(f: Field, t: Tiles, detail = 1) {
     at.clearUpdateRanges(); at.addUpdateRange(0, n * 4); at.needsUpdate = true; geo.instanceCount = n; stats.patches = n; stats.tris = n * Q * Q * 2
   }
   return { group, update, stats }
+}
+
+/** The ground as the sun sees it: a plain grid around the shadow map, a hair below the real surface so it never shades itself. */
+export function groundShade(f: Field, near: boolean) {
+  const G = near ? 176 : 144, pos = new Float32Array((G + 1) * (G + 1) * 3), idx = new Uint16Array(G * G * 6); for (let j = 0, k = 0; j <= G; j++) for (let i = 0; i <= G; i++) { pos[k++] = i - G / 2; pos[k++] = 0; pos[k++] = j - G / 2 } for (let j = 0, k = 0; j < G; j++) for (let i = 0; i < G; i++) { const a = j * (G + 1) + i, b = a + 1, c = a + G + 1, d = c + 1; idx[k++] = a; idx[k++] = c; idx[k++] = b; idx[k++] = b; idx[k++] = c; idx[k++] = d }
+  const geo = new BufferGeometry(); geo.setAttribute('position', new Float32BufferAttribute(pos, 3)); geo.setIndex(new Uint16BufferAttribute(idx, 1)); const at = { value: new Vector3() }
+  const m = new Mesh(geo, new ShaderMaterial({ glslVersion: GLSL3, side: FrontSide, colorWrite: false, blending: NoBlending, uniforms: { uHT: { value: f.hTex }, uNT: { value: f.nTex }, uMT: { value: f.mTex }, uRA: { value: f.rel.a }, uAt: at, uShadowVP: SHADOW_VP }, fragmentShader: 'out vec4 o; void main(){ o=vec4(1.); }', vertexShader: `uniform vec3 uAt; uniform mat4 uShadowVP; ${GLSL_FIELD} ${GLSL_GROUND}
+    void main(){ vec2 q=uAt.xy+position.xz*uAt.z; float b=fieldH(q); vec3 p=vec3(q.x,b,q.y); ${near ? 'vec4 m=textureLod(uMT,fieldUV(q),0.); vec2 g=textureLod(uNT,fieldUV(q),0.).xy; p+=groundOff(q,b,g,m.r,m.b*2.-1.,uAt.z*30.,-1.); p.y-=.05+.5*uAt.z*min(length(g),2.);' : 'p.y-=.3+.35*length(textureLod(uNT,fieldUV(q),0.).xy);'} gl_Position=uShadowVP*vec4(p,1.); }` })); m.frustumCulled = false
+  return { mesh: m, aim(c: Vector3, half: number) { const s = half * 3 / G; at.value.set(Math.round(c.x / s) * s, Math.round(c.z / s) * s, s) } }
 }

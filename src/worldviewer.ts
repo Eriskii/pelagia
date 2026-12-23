@@ -5,10 +5,16 @@ import { W } from './water/optics'
 import { backgroundMesh } from './water/background'
 import { Field, PLACES, WORLD } from './world/height'
 import { makeTiles } from './world/tiles'
-import { makeTerrain } from './world/terrain'
+import { groundShade, makeTerrain } from './world/terrain'
+import { makeRocks } from './world/rocks'
+import { makeSkins } from './world/skin'
+import { rockMaterials } from './world/rockmat'
 import { blit, fsMat } from './core/fsquad'
-import { Quaternion } from 'three'
-import { Scatter } from './world/scatter'
+import { InstancedBufferAttribute, InstancedBufferGeometry, Mesh, Quaternion } from 'three'
+import { MINIS } from './world/minis'
+import { propMaterials } from './world/propmat'
+import { hex } from './world/coralkit'
+import { addRocks, Scatter } from './world/scatter'
 import { PROPS } from './world/props'
 import { PERCH, SITES, plant } from './world/layout'
 import { makeSurface } from './world/surface'
@@ -23,16 +29,16 @@ const Q = { ...preset, shadow: 1024, causticRes: 512, causticGrid: 256, samples:
 const pipe = new Pipeline(r, Q), env = new WaterEnv(r, Q), scene = new Scene(), cam = new PerspectiveCamera(60, 1.6, .1, 1500)
 const T0 = performance.now(), field = new Field(r), t1 = performance.now(), tiles = makeTiles(r, preset.heroTex >= 2048 ? 1024 : 512), t2 = performance.now()
 console.log('field', (t1 - T0) | 0, 'tiles', (t2 - t1) | 0)
-const terrain = makeTerrain(field, tiles); scene.add(backgroundMesh(), terrain.group)
+const skins = makeSkins(r, preset.heroTex >= 2048 ? 1024 : 512), rocks = makeRocks(r, 96), terrain = makeTerrain(field, tiles, skins); scene.add(backgroundMesh(), terrain.group)
 
-interface View { p: [number, number, number]; yaw?: number; pitch?: number; fov?: number; time?: number; w?: number; h?: number; t?: number; above?: number; exp?: number }
+interface View { p: [number, number, number]; yaw?: number; pitch?: number; fov?: number; time?: number; w?: number; h?: number; t?: number; above?: number; exp?: number; bias?: number }
 ;(window as any).sheet = (views: View[], cols: number) => {
   const w = views[0].w ?? 960, h = views[0].h ?? 600, out = document.createElement('canvas'); out.width = w * cols; out.height = h * Math.ceil(views.length / cols); const x = out.getContext('2d')!
   views.forEach((v, i) => {
     setTimeOfDay(v.time ?? 11); W.uTime.value = v.t ?? 3
     const [px, py, pz] = v.p, g = field.at(px, pz), y = v.above !== undefined ? g + v.above : py, yaw = (v.yaw ?? 0) * Math.PI / 180, pi = (v.pitch ?? 0) * Math.PI / 180
     cam.position.set(px, y, pz); cam.lookAt(px + Math.sin(yaw) * Math.cos(pi), y + Math.sin(pi), pz + Math.cos(yaw) * Math.cos(pi)); cam.fov = v.fov ?? 60; cam.aspect = w / h; cam.updateProjectionMatrix(); cam.updateMatrixWorld()
-    pipe.resize(w, h, 1); terrain.update(cam.position, cam); props.update(cam); (window as any).hook?.(); pipe.fx.exposure.value = v.exp ?? 1; pipe.resize(w, h, 1); env.update(true)
+    pipe.resize(w, h, 1); terrain.update(cam.position, cam); (props as any).lodBias = v.bias ?? BIAS; props.update(cam); (window as any).hook?.(); pipe.fx.exposure.value = v.exp ?? 1; pipe.resize(w, h, 1); env.update(true)
     const fwd = new Vector3(); cam.getWorldDirection(fwd); pipe.render(scene, cam, cam.position.clone().addScaledVector(fwd, 8), 5)
     x.drawImage(canvas, (i % cols) * w, Math.floor(i / cols) * h, w, h); console.log('info view', i, 'ground', g.toFixed(1), 'cam y', y.toFixed(1), 'terrain ktris', (terrain.stats.tris / 1000) | 0, 'drawn', props.drawn, 'ktris', (props.tris / 1000) | 0)
   })
@@ -46,8 +52,9 @@ const peek = fsMat(`in vec2 vUv; out vec4 o; uniform sampler2D A; uniform int m;
   return out.toDataURL('image/png')
 }
 void WORLD
+const BIAS = .7 + dens * .35
 const t3 = performance.now(), props = new Scatter(tiles, .7 + dens * .35); console.log('props', (performance.now() - t3) | 0, props.stats())
-props.casters.forEach(m => pipe.casters.add(m)); scene.add(props.group)
+addRocks(props, rocks, rockMaterials(field, tiles, skins)); pipe.ground = props; { const near = groundShade(field, true), wide = groundShade(field, false); props.shade[0].add(near.mesh); props.shade[1].add(wide.mesh); props.aim = (w, c, h) => (w ? wide : near).aim(c, h) } scene.add(props.group)
 ;(window as any).orient = () => PROPS.map((d) => { const g = props.source(d.id), p = g.attributes.position.array, n = g.attributes.normal.array, ix = g.index!.array; let bad = 0, tot = 0
   for (let i = 0; i < ix.length; i += 3) { const [a, b, c] = [ix[i] * 3, ix[i + 1] * 3, ix[i + 2] * 3], u = [p[b] - p[a], p[b + 1] - p[a + 1], p[b + 2] - p[a + 2]], v = [p[c] - p[a], p[c + 1] - p[a + 1], p[c + 2] - p[a + 2]], q = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]]; const A = Math.hypot(...q); tot += A; if (q[0] * n[a] + q[1] * n[a + 1] + q[2] * n[a + 2] < 0) bad += A } return d.id + ':' + (bad / tot).toFixed(2) }).join(' ')
 // rows of specimens on the sand, for judging shapes
@@ -57,8 +64,20 @@ props.casters.forEach(m => pipe.casters.add(m)); scene.add(props.group)
   return (window as any).sheet([{ p: [bx + (cols - 1) * 1.05, field.at(bx, bz) + 1.6 + rows * .75, bz - 4.0 - cols * .35], yaw: 0, pitch: -20 - rows * 1.5, w: 1700, h: 1100, fov: 45 }], 1)
 }
 
+// one portrait each, filling the frame: "id:variant:detail bias" (a bias of .2 or .05 shows the middle and far meshes)
+let shown = 0; const SPOT = (() => { let b = [60, -20], m = 9; for (let x = -300; x < 300; x += 12) for (let z = -200; z < 200; z += 12) { let w = 0; for (let i = 0; i <= 28; i += 4) for (let j = 0; j <= 14; j += 4) { const k = field.mask(x + i, z + j), y = field.at(x + i, z + j); w += Math.max(0, k[2]) * 3 + k[0] + (y > -6 || y < -11 ? 1 : 0) } if (w < m) { m = w; b = [x, z] } } console.log('spot', b.join(), m.toFixed(2)); return b })()
+/** The undergrowth has no place in the prop list: 'mini.twigs:colour:far' stands one up on its own. */
+const miniature = (s: string, o: any) => { const [n, c, far] = s.slice(5).split(':'), m = MINIS.find(q => q.id === n)!, i = shown++, S = .5, x = SPOT[0] + (i % 8) * 3.4, z = SPOT[1] + Math.floor(i / 8) * 3.4, y = field.at(x, z), src = m.mesh(+(far || 0)).build(), g = new InstancedBufferGeometry(), col = hex(m.col[+(c || 0) % m.col.length]); g.index = src.index; for (const k in src.attributes) g.setAttribute(k, src.attributes[k]); g.instanceCount = 1
+  const at = (a: number[]) => new InstancedBufferAttribute(new Float32Array(a), 4); g.setAttribute('iP', at([x, y, z, S])); g.setAttribute('iQ', at([0, 0, 0, 1])); g.setAttribute('iT', at([...col, .3])); const e = new Mesh(g, propMaterials(m.look, tiles).color); e.frustumCulled = false; scene.add(e); src.computeBoundingSphere()
+  const yaw = (o.yaw ?? 20) * Math.PI / 180, pi = (o.pitch ?? 24) * Math.PI / 180, D = S * .55 * (o.dist ?? 2.7) * (far ? 1 : 1), cy = y + S * .2; console.log('info mini', n, far || 0, src.index!.count / 3); return { p: [x - Math.sin(yaw) * Math.cos(pi) * D, cy + Math.sin(pi) * D, z - Math.cos(yaw) * Math.cos(pi) * D] as [number, number, number], yaw: o.yaw ?? 20, pitch: -(o.pitch ?? 24), fov: 45, w: o.w ?? 560, h: o.h ?? 470, bias: 4, time: 11 } }
+;(window as any).portraits = (ids: string[], cols: number, o: { w?: number; h?: number; pitch?: number; yaw?: number; dist?: number; time?: number } = {}) => {
+  const views = ids.map(s => { if (s.startsWith('mini.')) return miniature(s, o); const [id, v, b] = s.split(':'), d = PROPS.find(p => p.id === id)!, i = shown++, S = 1, x = SPOT[0] + (i % 8) * 3.4, z = SPOT[1] + Math.floor(i / 8) * 3.4, y = field.at(x, z), g = props.source(id, +(v || 0)), bs = g.boundingSphere!, R = Math.min(bs.radius, d.r * 1.5); props.add(id, +(v || 0), new Vector3(x, y, z), S, new Quaternion(), .137 + i * .0713, +(v || 0))
+    const yaw = (o.yaw ?? 20) * Math.PI / 180, pi = (o.pitch ?? 24) * Math.PI / 180, D = R * (o.dist ?? 2.7), cy = y + Math.max(bs.center.y, R * .3); return { p: [x - Math.sin(yaw) * Math.cos(pi) * D, cy + Math.sin(pi) * D, z - Math.cos(yaw) * Math.cos(pi) * D] as [number, number, number], yaw: o.yaw ?? 20, pitch: -(o.pitch ?? 24), fov: 45, w: o.w ?? 560, h: o.h ?? 470, bias: b ? +b : 4, time: o.time ?? 11 } })
+  return (window as any).sheet(views, cols)
+}
+
 const surf = makeSurface(field); scene.add(surf.mesh)
-let lay: any; const doPlant = () => { if (lay) return; const t = performance.now(); lay = plant(field, props, tiles, dens); scene.add(lay.group); lay.casters.forEach((m: any) => pipe.casters.add(m)); console.log('planted', props.count, 'in', (performance.now() - t) | 0) }
+let lay: any; const doPlant = () => { if (lay) return; const t = performance.now(); lay = plant(field, props, tiles, dens, rocks); scene.add(lay.group); lay.casters.forEach((m: any) => pipe.casters.add(m)); console.log('planted', props.count, 'in', (performance.now() - t) | 0) }
 ;(window as any).world = (v: any, c: number) => { doPlant(); return (window as any).sheet(v, c) }
 const grass = makeGrass(field, Math.min(dens, 1.1)); scene.add(grass.group, makeSnow(6000))
 // animals are only loaded when a view asks for them

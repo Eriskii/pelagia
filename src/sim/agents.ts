@@ -33,7 +33,7 @@ export class Agent {
   private floor() { const g = this.f.at(this.s.p.x, this.s.p.z) + this.s.L * .22 + .12; if (this.s.p.y < g) this.s.p.y = g }
   private next() {
     const { o, r } = this; if (o.path) { this.goal.copy(o.path[this.pi++ % o.path.length]); return }
-    for (let k = 0; k < 9; k++) { const a = r() * TAU, d = Math.sqrt(r()) * o.r; this.goal.set(o.home.x + Math.cos(a) * d, 0, o.home.z + Math.sin(a) * d); const g = this.f.at(this.goal.x, this.goal.z); if (o.low) { this.goal.y = g + r.range(o.depth[0], o.depth[1]); if (this.goal.y < -.8) return } else { this.goal.y = -r.range(o.depth[0], o.depth[1]); if (g < this.goal.y - this.s.L * .5) return } }
+    for (let k = 0; k < 9; k++) { const a = r() * TAU, d = Math.sqrt(r()) * o.r; this.goal.set(o.home.x + Math.cos(a) * d, 0, o.home.z + Math.sin(a) * d); const g = this.f.over(this.goal.x, this.goal.z); if (o.low) { this.goal.y = g + r.range(o.depth[0], o.depth[1]); if (this.goal.y < -.8) return } else { this.goal.y = -r.range(o.depth[0], o.depth[1]); if (g < this.goal.y - this.s.L * .5) return } }
     this.goal.copy(o.home)
   }
   update(dt: number, time: number, pl: { x: number; y: number; z: number; r: number; calm: number }) {
@@ -45,7 +45,7 @@ export class Agent {
     if (this.wait > 0) { this.wait -= dt; want *= .25 }
     _d.copy(this.goal).sub(p); if (o.low) { const g = this.f.at(p.x, p.z), up = g + o.depth[0] - p.y; if (up > 0) _d.y += up * 6 } _d.normalize()
     // look ahead for the bottom and rise early
-    const la = 2 + s.L * 1.4 + s.speed * 1.6, g1 = this.f.at(p.x + s.fwd.x * la, p.z + s.fwd.z * la) + s.L * .4 + .35; if (p.y + s.fwd.y * la < g1) _d.y = Math.max(_d.y, sat((g1 - p.y) / la) * 1.2 + .1)
+    const la = 2 + s.L * 1.4 + s.speed * 1.6, g1 = this.f.over(p.x + s.fwd.x * la, p.z + s.fwd.z * la) + s.L * .4 + .35; if (p.y + s.fwd.y * la < g1) _d.y = Math.max(_d.y, sat((g1 - p.y) / la) * 1.2 + .1)
     if (p.y > -s.L * .28 - .3) _d.y = Math.min(_d.y, -.18)
     // curiosity: calm company is welcome, blundering is not
     const R = pl.r + s.L * .6 + .6; if (dp < R * 1.25) { const k = sat(1.25 - dp / R); _d.x -= dx / dp * k * 1.6; _d.y -= dy / dp * k * .9; _d.z -= dz / dp * k * 1.6; want *= 1 + k * (2 - pl.calm) } else if (dp < R * 4 && pl.calm > .6) { this.greet = Math.min(1, this.greet + dt * .1) }

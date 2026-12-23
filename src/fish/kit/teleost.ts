@@ -37,6 +37,10 @@ export const TR = {
   anal: [.61, .005, .84, .245] as Rect, pec: [.85, .105, .995, .245] as Rect, pel: [.85, .005, .915, .10] as Rect, eye: [.92, .015, .995, .09] as Rect,
 }
 
+/** Rear edge of the gill cover and of the cheek bone, over height v (−1 belly … 1 back). The painter uses the same curves. */
+const operEdge = (o: number, v: number) => o - (v > -.12 ? .075 : .135) * (v + .12) ** 2
+const cheekEdge = (o: number, v: number) => o - .082 - .03 * v * v - .20 * Math.pow(Math.max(-v - .30, 0), 1.5)
+
 export function teleostApi(sp: TeleostSpec): BodyApi {
   const { B } = sp, T = curve(sp.top), Bo = curve(sp.bot), Wd = curve(sp.wid), M = sp.mid ? curve(sp.mid) : () => 0, X = sp.ex ? curve(sp.ex) : () => 1
   const cap = sp.cap ?? .035, C = (s: number) => (s >= cap ? 1 : Math.sqrt(Math.max(0, 1 - (1 - s / cap) ** 2)))
@@ -49,6 +53,7 @@ export function teleostApi(sp: TeleostSpec): BodyApi {
     const kl = sp.keel ? sp.keel * smooth(.88, .96, s) * Math.exp(-(((Math.abs(phi) - PI / 2) / .16) ** 2)) : 0
     return [-Math.sign(sn) * (Math.pow(Math.abs(sn), e) * wid(s) + kl) * B, y * B, Z(s)]
   }
+  const gMid = (T(sp.oper) - Bo(sp.oper)) * .5, gHalf = (T(sp.oper) + Bo(sp.oper)) * .5
   const mouthY = (s: number) => my - sp.mouth.drop * s
   const relief = (s: number, y: number, phi: number) => { // y in standard lengths
     let d = 0
@@ -56,15 +61,14 @@ export function teleostApi(sp: TeleostSpec): BodyApi {
     // jaws: a carved slit with rolled lips
     if (s < len * 1.6) {
       const dy = (y - mouthY(s)) / gap, inside = 1 - smooth(len * .82, len * 1.06, s)
-      d -= inside * Math.exp(-(dy * dy) * 1.1) * Math.min(wid(s) * .8, .05)
-      d += (1 - smooth(len * .9, len * 1.35, s)) * lip * .62 * Math.exp(-(((Math.abs(dy) - 2.6) / 1.9) ** 2))
+      d -= inside * Math.exp(-(dy * dy) * 1.1) * Math.min(wid(s) * .5, .020)
+      d += (1 - smooth(len * .9, len * 1.35, s)) * lip * .44 * Math.exp(-(((Math.abs(dy) - 2.6) / 1.9) ** 2))
     }
-    // gill cover: a plate that ends in a step
-    const oc = sp.oper - .045 * ((y - (top(sp.oper) + bot(sp.oper)) * .5) / Math.max(.02, (top(sp.oper) - bot(sp.oper)) * .5)) ** 2
-    const o = s - oc, a = Math.abs(phi) / PI, gate = smooth(.20, .40, a) * (1 - smooth(.80, .95, a)), W = wid(sp.oper)
-    d += gate * W * (.040 * smooth(-.12, -.012, o) * (1 - smooth(-.008, .012, o)) - .016 * Math.exp(-(((o - .013) / .009) ** 2)))
-    // cheek plate edge in front of it
-    const pc = o + .075 + .02 * Math.sin(y * 30); d += gate * W * .016 * (smooth(-.03, -.002, pc) - smooth(0, .008, pc)) * smooth(-.02, -.06, y - sp.eye.y)
+    // gill cover: a curved plate whose free edge steps down onto the shoulder, with the L-shaped cheek bone in front of it
+    const v = (y - gMid) / gHalf, o = s - operEdge(sp.oper, v), W = wid(sp.oper), gate = smooth(.90, .62, v) * smooth(-1.0, -.78, v)
+    d += gate * W * (.046 * smooth(-.13, -.010, o) * (1 - smooth(-.006, .009, o)) - .020 * Math.exp(-(((o - .012) / .008) ** 2)))
+    const pc = s - cheekEdge(sp.oper, v), cg = smooth(.42, .22, v) * smooth(-1.0, -.85, v)
+    d += cg * W * .022 * (smooth(-.05, -.002, pc) - smooth(0, .009, pc)) * smooth(sp.eye.s * .62, sp.eye.s * .9, s)
     // eye socket
     const ex = s - sp.eye.s, ey = y - sp.eye.y, er = Math.hypot(ex, ey) / sp.eye.r
     d += sp.eye.r * (.16 * Math.exp(-((er - 1.18) ** 2) * 16) - .55 * Math.exp(-((er / .92) ** 6)))
@@ -169,53 +173,62 @@ const f = (x: number) => (x < 0 ? `(${x.toFixed(5)})` : x.toFixed(5))
 export interface PaintOpts { scale?: number; scaleH?: number; rough?: number; silver?: number; iris: [string, string]; pupil?: number; clear?: number; rayDepth?: number }
 /** Shared anatomy painting; `look` decides colours. */
 export function teleostPaint(sp: TeleostSpec, o: PaintOpts, look: string, funcs = '') {
-  const rays = (r?: FinRow) => f(r?.rays ?? 10), sc = o.scale ?? .030
+  const rays = (r?: FinRow) => f(r?.rays ?? 10), sc = o.scale ?? .030, gT = curve(sp.top)(sp.oper), gB = curve(sp.bot)(sp.oper), gm = (gT - gB) * .5, gh = (gT + gB) * .5
   return /* glsl */ `
-struct Cx { vec2 q; float n1,n2,n3; vec3 sc; vec2 fr; bool fin; float t,r,rows; float seed; float gill; };
+struct Cx { vec2 q; float n1,n2,n3; vec3 sc; vec2 fr; bool fin; float t,r,rows; float seed; float gill; float body; };
 ${funcs}
 void look(Pt p, Cx c, inout Sk k){ ${look} }
 void paint(Pt p, inout Sk k){
   const float B=${f(sp.B)}; Cx c; c.seed=uSeed; vec3 P=p.p/B; c.q=vec2((.5-p.p.z)/B,p.p.y/B);
   c.n1=fbm(P*vec3(4.,9.,9.)+uSeed,4); c.n2=fbm(P*vec3(10.,34.,34.)+uSeed*2.,4); c.n3=fbm(P*vec3(20.,110.,110.),3);
-  c.fin=p.part!=0&&p.part<7; c.t=p.a; c.r=p.b; c.gill=0.;
+  c.fin=p.part!=0&&p.part<7; c.t=p.a; c.r=p.b; c.gill=0.; c.body=0.;
   if(p.part==7){
-    float r=length(vec2(p.a,p.b)), an=atan(p.b,p.a); float fb=vnoise(vec2(an*12.,r*5.))*.6+vnoise(vec2(an*31.,r*8.))*.4;
-    vec3 A=${o.iris[0]}, C=${o.iris[1]}; vec3 ir=mix(A*.75,C*.8,sat(smoothstep(.55,.80,r)*(1.-smoothstep(.80,.95,r))*.55+fb*.5-.12)); ir*=mix(1.,.45,smoothstep(.1,.9,p.b)); float pu=${f((o.pupil ?? .50) * 1.16)};
-    k.col=mix(vec3(.002),ir,smoothstep(pu-.02,pu+.03,length(vec2(p.a*.94-.03,p.b)))); k.col=mix(k.col,k.col*.18,smoothstep(.84,.98,r)); k.col+=C*.45*band(r,pu+.035,.008,.014);
-    k.metal=.6*smoothstep(pu,pu+.05,r)*(1.-smoothstep(.82,.95,r)); k.rough=.05; k.h=0.; k.ao=1.-.5*smoothstep(.86,1.12,r); return; }
+    float r=length(vec2(p.a,p.b)), an=atan(p.b,p.a), pu=${f((o.pupil ?? .50) * 1.14)};
+    float fa=vnoise(vec2(p.a,p.b)*6.+uSeed*3.), fb=vnoise(vec2(an*22.+90.,r*5.+fa*2.))*.55+fa*.45; vec3 A=${o.iris[0]}, C=${o.iris[1]};
+    float lit=smoothstep(.98,pu+.02,r); vec3 ir=mix(A*.55,C*.85,sat(lit*lit*.70+(fb-.5)*1.15)); ir*=.75+.5*fa; // fibres of guanine, brightest beside the pupil
+    ir*=mix(1.,.26,smoothstep(.20,.92,p.b+.22*abs(p.a)))*mix(1.,.72,smoothstep(.35,.95,-p.b));        // the roof of the iris is dark
+    ir=mix(ir,C*1.15,band(r,pu+.022,.006,.014)*.65);
+    k.col=mix(vec3(.0018),ir,smoothstep(pu-.012,pu+.022,length(vec2(p.a*.94-.035,p.b)))); k.col*=mix(1.,.16,smoothstep(.90,1.,r));
+    k.metal=.7*smoothstep(pu,pu+.05,r)*(1.-smoothstep(.80,.94,r)); k.rough=.10; k.h=0.; k.ao=1.-.55*smoothstep(.84,1.12,r); return; }
+  // scales climb over the roots of the unpaired fins, so the join is a ragged scale edge and never a seam
+  float ov=p.part==4?.205+.10*abs(p.a-.5)+.035*c.n2:p.part==1||p.part==3?.135+.03*c.n2:0.;
+  if(c.fin&&p.b<ov){ c.fin=false; p.arc=p.part==4?p.a*${f((sp.top[sp.top.length - 1][1] + sp.bot[sp.bot.length - 1][1]) * 1.25)}:abs(c.q.y); p.b=p.part==4?p.a:p.part==1?.03:.97; p.a=c.q.x; p.part=0; }
   float rows=10., spn=0.; 
   if(p.part==1){ rows=${rays(sp.dorsal)}; spn=${f(sp.dorsal?.spines ?? 0)}; } if(p.part==2){ rows=${rays(sp.dorsal2)}; spn=${f(sp.dorsal2?.spines ?? 0)}; } if(p.part==3){ rows=${rays(sp.anal)}; spn=${f(sp.anal?.spines ?? 0)}; }
   if(p.part==4) rows=${f(sp.caudal.rays)}; if(p.part==5) rows=${f(sp.pec.rays)}; if(p.part==6) rows=${f(sp.pel?.rays ?? 6)};
-  c.rows=rows; float spiny=p.a<spn?1.:0.;
-  c.fr=spiny>.5?vec2(smoothstep(.62,.95,abs(fract(p.a*rows)-.5)*2.),0.):finRays(p.a,p.b,rows,.45);
+  c.rows=rows; float spiny=p.a<spn&&c.fin?1.:0.; c.fr=vec2(0.);
+  float gv=(c.q.y-${f(gm)})/${f(gh)}, go=p.a-(${f(sp.oper)}-(gv>-.12?.075:.135)*(gv+.12)*(gv+.12)), gt=smoothstep(.92,.64,gv)*smoothstep(-1.02,-.80,gv);
   k.rough=${f(o.rough ?? .38)};
   if(!c.fin){
-    float a=p.a; float hd=${f(sp.oper)}; 
-    float bodyS=smoothstep(hd-.03,hd+.01,a); // scales start behind the gill cover, fine ones on the cheek
-    vec2 sq=vec2(a,p.arc)/${f(sc)}; c.sc=scaleField(sq*vec2(1.,1.)); vec3 s2=scaleField(sq*1.9+7.);
-    c.sc=mix(vec3(s2.x*.35+.3,s2.y,s2.z*.4),c.sc,bodyS);
-    k.h+=${f((o.scaleH ?? .0010) * 1.9 * sp.B)}*c.sc.x*mix(.35,1.,bodyS)+.00012*c.n3;
+    float a=p.a;
+    float bodyS=max(smoothstep(-.004,.010,go),smoothstep(.60,.80,gv)*smoothstep(${f(sp.oper * .50)},${f(sp.oper * .72)},a)); // full-sized scales start behind the gill cover and on the nape
+    vec2 sq=vec2(a/${f(sc * .88)},p.arc/${f(sc * 1.12)})+vec2(c.n1,c.n2)*.22; c.sc=scaleField(bodyS>.5?sq:sq*1.8+7.);
+    if(bodyS<=.5) c.sc=vec3(c.sc.x*.30+.35,mix(.5,c.sc.y,.5),c.sc.z*.22); c.sc.z*=smoothstep(.0,.06,a);
+    k.h+=${f((o.scaleH ?? .0010) * 1.15 * sp.B)}*c.sc.x*mix(.55,1.,bodyS)+.00010*c.n3; c.body=bodyS;
     // lateral line: a row of pored scales arching over the gill
-    float ll=mix(.42,.50,smoothstep(hd,.75,a)); float lw=exp(-pow((p.b-ll)/.007,2.))*smoothstep(hd,hd+.02,a)*step(a,.985); k.h-=.0005*lw; c.gill=lw;
-  } else { c.sc=vec3(.5,.5,0.); k.h+=${f((o.rayDepth ?? .0022) * sp.B)}*c.fr.x*(1.-.55*p.b); k.rough=.42; k.trans=mix(.35,.75,smoothstep(.1,.7,p.b)); }
+    float ll=mix(.40,.50,smoothstep(${f(sp.oper)},.75,a)); float lw=exp(-pow((p.b-ll)/.006,2.))*smoothstep(-.005,.02,go)*step(a,.985)*smoothstep(.55,.35,abs(fract(sq.x)-.5)); k.h-=.0005*lw; c.gill=lw;
+  } else {
+    c.fr=spiny>.5?vec2(smoothstep(.62,.95,abs(fract(p.a*rows)-.5)*2.),0.):finRays(p.a,p.b,rows,.42);
+    c.sc=vec3(.5,.5,0.); k.h+=${f((o.rayDepth ?? .0013) * sp.B)}*c.fr.x*(1.-.55*p.b); k.rough=.42; k.trans=mix(.35,.80,smoothstep(.1,.7,p.b)); }
   look(p,c,k);
   if(!c.fin){
     float a=p.a, y=c.q.y;
     // mouth interior, lip tone
     float dy=(y-(${f(sp.mouth.y)}-${f(sp.mouth.drop)}*a))/${f(sp.mouth.gap)}; float in_=(1.-smoothstep(${f(sp.mouth.len * .80)},${f(sp.mouth.len * 1.02)},a))*exp(-dy*dy*1.6); k.col=mix(k.col,vec3(.030,.010,.010),in_*.95); k.ao*=1.-.7*in_; k.metal*=1.-in_;
-    // crease behind the gill cover
-    float mid=${f((sp.top.reduce((m, p) => Math.max(m, p[1]), 0) - sp.bot.reduce((m, p) => Math.max(m, p[1]), 0)) * .25)}; float hh=${f((curve(sp.top)(sp.oper) + curve(sp.bot)(sp.oper)) * .5)}; float oc=${f(sp.oper)}-.045*pow((y-mid)/hh,2.); float o=a-oc; float gt=smoothstep(.22,.42,p.b)*(1.-smoothstep(.78,.95,p.b));
-    float cr=exp(-pow((o-.009)/.0075,2.))*gt; k.col*=1.-.40*cr; k.ao*=1.-.45*cr;
-    float er=length(vec2(a-${f(sp.eye.s)},y-${f(sp.eye.y)}))/${f(sp.eye.r)}; k.col*=mix(.35,1.,smoothstep(.92,1.22,er)); k.ao*=mix(.5,1.,smoothstep(.9,1.3,er));
-    float no=length(vec2(a-${f(sp.eye.s * .55)},(y-${f(sp.eye.y * .92 + sp.mouth.y * .08)})*1.4))/.0065; k.col*=mix(.25,1.,smoothstep(.5,1.2,no)); k.h-=.0012*(1.-smoothstep(.3,1.1,no));
-    k.rough=sat(k.rough*mix(1.12,.72,c.sc.y)+.10*c.sc.z); k.col*=.92+.16*fbm(vec3(c.q*vec2(26.,40.),uSeed),3)+.05*c.n3;
+    // the shadow under the gill cover's free edge, the soft step of the cheek bone, and the folds between
+    float cr=exp(-pow((go-.008)/.0062,2.))*gt; k.col*=1.-.52*cr; k.ao*=1.-.55*cr; k.metal*=1.-.6*cr; k.h+=.0011*gt*smoothstep(-.05,-.004,go)*(1.-smoothstep(-.004,.006,go));
+    float cp=a-(${f(sp.oper - .082)}-.03*gv*gv-.20*pow(max(-gv-.30,0.),1.5)), cg=smoothstep(.45,.25,gv)*smoothstep(-1.,-.85,gv)*smoothstep(${f(sp.eye.s * .62)},${f(sp.eye.s * .95)},a); float cc=exp(-pow((cp-.005)/.0065,2.))*cg; k.col*=1.-.17*cc; k.ao*=1.-.22*cc; k.h+=.0006*cg*smoothstep(-.04,-.002,cp)*(1.-smoothstep(-.002,.006,cp));
+    float br=smoothstep(-.70,-1.0,gv)*smoothstep(${f(sp.mouth.len * 1.1)},${f(sp.oper * .75)},a)*smoothstep(.02,-.02,go); k.h+=.0005*br*sin((y*1.4-a*.55)*420.); // branchiostegal rays under the throat
+    float er=length(vec2(a-${f(sp.eye.s)},y-${f(sp.eye.y)}))/${f(sp.eye.r)}; k.col*=mix(.42,1.,smoothstep(.96,1.12,er)); k.ao*=mix(.5,1.,smoothstep(.9,1.35,er));
+    vec2 nq=vec2(a-${f(sp.eye.s * .55)},(y-${f(sp.eye.y * .92 + sp.mouth.y * .08)})*1.4); float no=min(length(nq),length(nq-vec2(.013,.006))*1.25)/.0052; k.col*=mix(.22,1.,smoothstep(.5,1.2,no)); k.h-=.0010*(1.-smoothstep(.3,1.1,no));
+    k.rough=sat(k.rough*mix(1.12,.74,c.sc.y)+.08*c.sc.z); k.col*=.93+.12*c.n2+.04*c.n3;
   } else {
     // membrane: thinner between rays, cut between spines, frayed at the edge
     float cut=0.; if(spiny>.5){ float f_=abs(fract(p.a*rows)-.5)*2.; cut=(1.-pow(f_,1.6))*${f(sp.dorsal?.notch ?? .28)}; }
-    float edge=1.-cut-.045*vnoise(vec2(p.a*rows*2.,float(p.part)))-.02*(1.-c.fr.x); float soft=.035;
+    float edge=1.-cut-.045*vnoise(vec2(p.a*rows*2.,float(p.part)))-.03*(1.-c.fr.x); float soft=.03;
     k.a*=1.-smoothstep(edge-soft,edge,p.b);
-    float cl=${f(o.clear ?? 0)}; k.a*=1.-cl*smoothstep(.15,.5,p.b)*(1.-c.fr.x)*.9;
-    k.col*=.80+.25*c.fr.x;
+    float cl=${f(o.clear ?? .30)}; k.a*=1.-cl*smoothstep(.18,.60,p.b)*(1.-c.fr.x)*(spiny>.5?.5:1.);
+    k.col*=.78+.30*c.fr.x+.10*c.n2; k.ao*=mix(.62,1.,smoothstep(.0,.22,p.b));
   }
 }`
 }

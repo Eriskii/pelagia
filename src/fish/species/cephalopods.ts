@@ -1,6 +1,7 @@
 import type { Species } from '../registry'
 import { MeshBuilder, PART, finSheet, v3, type Rect, type V3 } from '../kit/builder'
 import { armRing, hose, levelEye, loft, oral, web } from '../kit/arms'
+import { CELL } from '../kit/shell'
 import { curve, fbm2, lerp, noise2, ridged2, smooth } from '../../core/math'
 
 const PI = Math.PI
@@ -10,9 +11,12 @@ const finOutline = (F: (t: number) => number) => (t: number) => { const c = Math
 const cnt = (q: number) => { const s = q < .03 ? 0 : Math.sqrt(q); return (k: number, lo: number) => Math.max(lo, Math.round(k * s)) }
 
 /** Shared by every painter here: skin cells, pupils and suckers. */
-const PAINT = /* glsl */ `
-vec3 cells3(vec3 p,float j){ return worley(p,j); }
-float dots(vec3 p, float r, float keep){ vec3 w=worley(p,.9); return smoothstep(r,r*.6,w.x)*step(1.-keep,w.z); }
+const PAINT = /* glsl */ `${CELL}
+vec2 beadsC(vec3 P, float f, float share){ vec3 w=cell(P*f,.85); float r=.20+.20*fract(w.z*17.3); return vec2(step(1.-share,w.z)*smoothstep(r,r*.55,w.x),w.z); }
+float fineF(vec3 q){ return smoothstep(1.05,.40,length(fwidth(q))); }
+/** Ink sacs too small to count: x how much of the skin they cover here, y which of three inks. Fades to an even tint before it can shimmer. */
+vec2 stipple(vec3 P, float f, float keep){ vec3 q=P*f; vec3 w=cell(q,.95); return vec2(mix(.30*keep,smoothstep(.40,.20,w.x)*step(1.-keep,w.z),fineF(q*.7)),fract(w.z*13.7)); }
+float dots(vec3 p, float r, float keep){ vec3 w=cell(p,.9); return smoothstep(r,r*.6,w.x)*step(1.-keep,w.z); }
 void cupPaint(Pt p, inout Sk k, vec3 rim, vec3 cup){ float r=p.arc; float an=atan(p.uv.y,p.uv.x); k.col=mix(cup,rim,smoothstep(.30,.62,r)); k.col=mix(k.col,rim*.75,smoothstep(.72,.95,r)*.5); k.ao=mix(.55,1.,smoothstep(.1,.6,r)); k.rough=.34; k.h=0.; k.trans=.25; }
 void oralPaint(Pt p, inout Sk k, vec3 flesh){ float r=p.a; k.col=mix(vec3(.012,.008,.007),flesh*(.75+.35*fbm(p.p*90.,3)),smoothstep(.12,.24,r)); k.col*=1.-.35*pow(.5+.5*sin(p.b*6.28318*18.),2.)*smoothstep(.22,.34,r)*smoothstep(.62,.46,r); k.ao=mix(.35,1.,smoothstep(.05,.45,r)); k.rough=.4; k.h=0.; }
 `
@@ -20,8 +24,8 @@ void oralPaint(Pt p, inout Sk k, vec3 flesh){ float r=p.a; k.col=mix(vec3(.012,.
 // ------------------------------------------------------------------ day octopus (and, with other proportions, the blue-ringed one)
 const O = { body: [0, .505, .62, 1] as Rect, a: [0, .255, 1, .495] as Rect, b: [0, .005, 1, .245] as Rect, web: [.63, .76, 1, 1] as Rect, webI: [.63, .505, .77, .75] as Rect, suck: [.78, .505, .86, .66] as Rect, eye: [.87, .505, .995, .75] as Rect, siph: [.78, .67, .815, .75] as Rect, mouth: [.82, .67, .86, .75] as Rect }
 interface OctoSpec { seed: number; wrinkle: number; mantle: [number, number][]; apex: number; arm: number; r0: number; eye: number; eyeUp: number; sucker: number; webT: number }
-const DAY: OctoSpec = { seed: 1, wrinkle: 1, mantle: [[0, .058], [.10, .068], [.20, .065], [.29, .052], [.36, .055], [.48, .082], [.62, .101], [.76, .098], [.88, .074], [.96, .042], [1, .004]], apex: .485, arm: .66, r0: .0245, eye: .0165, eyeUp: 1.02, sucker: 25, webT: .17 }
-const RING: OctoSpec = { seed: 5, wrinkle: .7, mantle: [[0, .071], [.10, .083], [.20, .080], [.29, .066], [.36, .070], [.48, .098], [.62, .116], [.76, .108], [.88, .072], [.96, .036], [1, .003]], apex: .50, arm: .56, r0: .0285, eye: .0200, eyeUp: 1.05, sucker: 17, webT: .20 }
+const DAY: OctoSpec = { seed: 1, wrinkle: 1, mantle: [[0, .044], [.05, .060], [.10, .068], [.20, .065], [.29, .052], [.36, .055], [.48, .082], [.62, .101], [.76, .098], [.88, .074], [.96, .042], [1, .004]], apex: .485, arm: .66, r0: .0245, eye: .0165, eyeUp: 1.02, sucker: 25, webT: .17 }
+const RING: OctoSpec = { seed: 5, wrinkle: .7, mantle: [[0, .055], [.05, .074], [.10, .083], [.20, .080], [.29, .066], [.36, .070], [.48, .098], [.62, .116], [.76, .108], [.88, .072], [.96, .036], [1, .003]], apex: .50, arm: .56, r0: .0285, eye: .0200, eyeUp: 1.05, sucker: 17, webT: .20 }
 const NECK = .18
 function octopus(S: OctoSpec, q = 1) {
   const b = new MeshBuilder(), n = cnt(q), W = curve(S.mantle), z0 = .128, tiny = q < .03, ringR = W(.1) - S.r0 * .98
@@ -52,13 +56,14 @@ function octopus(S: OctoSpec, q = 1) {
   if (tiny) armRing(b, { n: 4, ring: ringR * .8, z: .150, dir: -1, L: () => S.arm * .8, r0: S.r0 * 1.7, prof: t => 1 - t * .95, az: i => i * PI / 2 + PI / 4, rects: [O.a] }, 3, 3, 0)
   else armRing(b, {
     n: 8, ring: ringR, z: .178, dir: -1, L: () => S.arm + .026, r0: S.r0, az, rects: [O.a, O.b],
-    prof: curve([[0, .62], [.05, .92], [.09, 1], [.2, .86], [.4, .62], [.6, .40], [.8, .20], [.93, .085], [1, .030]]), shape: () => [1.0, .94],
+    prof: curve([[0, .22], [.035, .66], [.07, .93], [.10, 1], [.2, .86], [.4, .62], [.6, .40], [.8, .20], [.93, .085], [1, .030]]), shape: () => [1.0, .94],
     suck: { n: S.sucker, rows: 2, t0: .095, t1: .95, size: t => lerp(.40, .46, smooth(0, .3, t)), gap: .92, rect: O.suck },
   }, n(56, 5), n(16, 4), q >= .6 ? 8 : q >= .28 ? 6 : 0, q >= .6 ? 1 : .62)
   if (q > .04) web(b, { ring: ringR, z: .178, L: S.arm + .026, r0: S.r0, az0: PI / 8, edge: f => (S.webT + .035) * (1 - .42 * Math.sqrt(4 * f * (1 - f))), off: (t, f) => lerp(.015, -.006, smooth(.03, .15, t)) + .004 * Math.sin(f * PI), thick: t => .0034 * (1 - .5 * t / S.webT), outer: O.web, inner: O.webI }, n(12, 2), n(10, 2))
   return b.build()
 }
-const octoPaint = /* glsl */ `${PAINT}
+const octoPaint = /* glsl */ `#define OCELLUS 0.
+${PAINT}
 void paint(Pt p, inout Sk k){
   if(p.part==0) p.arc=floor(p.arc+.5); else p.side=floor(p.side+.5); // whole-number codes, whatever interpolation did to them
   vec3 P=p.p; float sd=uSeed*3.7; float n1=fbm(P*13.+sd,5), n2=fbm(P*46.+sd,4), n3=fbm(P*150.+sd,3);
@@ -68,12 +73,12 @@ void paint(Pt p, inout Sk k){
   if(p.side==2.){ cupPaint(p,k,vec3(.86,.74,.62),vec3(.42,.24,.17)); return; }
   bool arm=p.part==9&&p.side==0.; float oral=0., v=abs(p.b-.5)*2.; if(arm) oral=smoothstep(.62,.80,v); if(p.part==9&&p.side<0.) oral=1.;
   // skin is a mosaic of tiny raised patches with dark grooves, darker blotches and pale spots on top
-  float sc=arm?mix(170.,260.,p.a):165.; vec3 w=worley(P*sc+sd,.95), w2=worley(P*34.+sd+3.,.95); float patch_=smoothstep(.02,.22,w.y-w.x), big=smoothstep(.03,.18,w2.y-w2.x);
+  float sc=arm?mix(205.,330.,smoothstep(.1,1.,p.a)):205.; vec3 w=cell(P*sc+sd+.35*n3,.95), w2=cell(P*34.+sd+3.+.5*n2,.95); float patch_=smoothstep(.0,.34,w.y-w.x), big=smoothstep(.0,.22,w2.y-w2.x); float fold=ridged(P*vec3(17.,17.,12.)+sd,4); vec2 st=stipple(P+sd,arm?430.:390.,.62);
   vec3 deep=vec3(.060,.022,.011), rus=vec3(.235,.092,.038), tan_=vec3(.50,.315,.175), cream=vec3(.74,.62,.46);
-  float m=n1*1.1+n2*.45; vec3 c=mix(rus,deep,smoothstep(-.05,.30,m)); c=mix(c,tan_,smoothstep(.02,.34,-m+.06*(w2.z-.5))*.80); c*=mix(.80,1.06,patch_)*(.88+.24*w.z); c*=mix(.90,1.,big);
-  float pap=0.; { vec3 w3=worley(P*21.+sd+9.,.8); pap=smoothstep(.20,.0,w3.x)*step(.45,w3.z); c=mix(c,cream*.8,pap*.35); k.h+=.0030*pap*pap; vec3 w4=worley(P*62.+sd+5.,.9); float pp=smoothstep(.34,.0,w4.x)*step(.55,w4.z); k.h+=.0012*pp; c=mix(c,tan_*1.1,pp*.30); }
+  float m=n1*1.1+n2*.45; vec3 c=mix(rus,deep,smoothstep(-.05,.30,m)); c=mix(c,tan_,smoothstep(.02,.34,-m+.06*(w2.z-.5))*.80); c*=mix(.86,1.04,patch_)*(.93+.14*w.z); c*=mix(.93,1.,big); c*=.84+.26*fold; c=mix(c,st.y<.45?deep:st.y<.8?rus*1.5:vec3(.62,.40,.12),st.x*.42);
+  float pap=0.; { vec3 w3=cell(P*21.+sd+9.,.8); pap=smoothstep(.20,.0,w3.x)*step(.45,w3.z); c=mix(c,cream*.8,pap*.35); k.h+=.0044*pap*pap; vec3 w4=cell(P*62.+sd+5.,.9); float pp=smoothstep(.34,.0,w4.x)*step(.55,w4.z); k.h+=.0017*pp*pp; c=mix(c,tan_*1.1,pp*.30); }
   float spots=dots(P*30.+sd,.19,.42); c=mix(c,cream,spots*.55);
-  k.h+=.00055*sqrt(sat(1.-w.x*1.3))*(.6+.6*w.z)+.00030*big+.0003*n3; k.rough=mix(.52,.38,patch_)+.06*n2; k.trans=.05;
+  k.h+=.00042*sqrt(sat(1.-w.x*1.3))*(.5+.7*w.z)+.00030*big+.0003*n3+.0013*fold; k.ao*=mix(.82,1.,smoothstep(.1,.5,fold)); k.rough=mix(.50,.36,patch_)+.08*n2; k.trans=.08;
   if(p.part==0){
     if(p.arc==3.){ float r=p.a; k.col=mix(vec3(.012,.008,.007),mix(vec3(.60,.36,.28),vec3(.44,.24,.18),n2+.5),smoothstep(.12,.26,r)); k.h=.0005*sin(p.b*6.283*22.)*smoothstep(.2,.4,r); k.ao=mix(.3,1.,smoothstep(.05,.5,r)); k.rough=.4; return; }
     if(p.arc==2.){ k.col=mix(c,mix(tan_,cream,.3)*(.8+.3*patch_),smoothstep(.0,.8,p.a)*.6); k.col=mix(k.col,vec3(.05,.02,.015),smoothstep(.2,1.,p.side)); k.h*=.4; k.trans=.18; return; }
@@ -85,17 +90,18 @@ void paint(Pt p, inout Sk k){
     float side=smoothstep(.30,.55,v)*(1.-oral); float t=p.a; c=mix(c,tan_*1.05,side*.35); // two rows of white spots march down the flanks
     vec2 sp=vec2(pow(t,.9)*26.,0.); float row=smoothstep(.10,.05,abs(v-.46)); float ds=length(vec2((fract(sp.x)-.5)*mix(1.1,.75,t),(v-.46)*7.)); c=mix(c,cream*1.05,smoothstep(.34,.20,ds)*(1.-t*.6)); 
     float bnd=.5+.5*sin(t*42.+n1*7.); c*=mix(1.,.74,smoothstep(.55,.9,bnd)*(1.-oral)*.8);
-    vec3 un=mix(vec3(.62,.44,.33),vec3(.40,.20,.13),smoothstep(-.1,.3,n2)); c=mix(c,un,oral*.92); k.h=mix(k.h,.0002*n3,oral); k.trans=mix(.05,.14,oral)+.18*smoothstep(.7,1.,t); 
+    vec3 un=mix(vec3(.62,.44,.33),vec3(.40,.20,.13),smoothstep(-.1,.3,n2)); c=mix(c,un,oral*.92); k.h=mix(k.h,.0002*n3+.0005*fold,oral); k.trans=mix(.05,.14,oral)+.18*smoothstep(.7,1.,t); 
     k.ao=mix(1.,.72,smoothstep(.85,1.,v)); 
   } else { // web
-    vec3 un=mix(vec3(.58,.38,.28),rus*1.3,smoothstep(-.1,.35,n1)); c=p.side<0.?un:c; k.trans=.32*smoothstep(.0,.8,p.arc)+.08; float vein=pow(.5+.5*sin(p.b*44.+n2*5.),6.); c*=1.-.18*vein; }
+    vec3 un=mix(vec3(.58,.38,.28),rus*1.3,smoothstep(-.1,.35,n1)); c=p.side<0.?un:c; k.trans=.32*smoothstep(.0,.8,p.arc)+.08; float vein=pow(.5+.5*sin(p.b*44.+n2*5.),6.); c*=1.-.18*vein; k.h+=.0008*sin(p.a*130.+n2*6.)*smoothstep(.1,.5,p.arc); }
+  if(p.part==9&&abs(p.side)==1.){ float od=length(vec2(P.z-.118,P.y*1.15))+.004*n2; float oc=step(.030,abs(P.x))*(1.-OCELLUS); c=mix(c,cream*.8,smoothstep(.0160,.0125,od)*oc*.5); c=mix(c,deep*.45,smoothstep(.0118,.0090,od)*oc*.9); } // the false eye it wears on the skin between two arms
   k.col=c; }`
 
-const ringPaint = octoPaint.replace('vec3 deep=vec3(.060,.022,.011), rus=vec3(.235,.092,.038), tan_=vec3(.50,.315,.175), cream=vec3(.74,.62,.46);', 'vec3 deep=vec3(.20,.105,.030), rus=vec3(.42,.265,.085), tan_=vec3(.62,.46,.20), cream=vec3(.78,.66,.40);')
+const ringPaint = octoPaint.replace('#define OCELLUS 0.', '#define OCELLUS 1.').replace('vec3 deep=vec3(.060,.022,.011), rus=vec3(.235,.092,.038), tan_=vec3(.50,.315,.175), cream=vec3(.74,.62,.46);', 'vec3 deep=vec3(.185,.095,.030), rus=vec3(.40,.245,.085), tan_=vec3(.60,.44,.21), cream=vec3(.76,.65,.44);')
   .replace('  k.col=c; }', /* glsl */ `
-  if(oral<.5&&!(p.part==0&&p.arc>1.)){ // every ring is a brown island with an electric rim
-    float rs=arm?22.:15.5; vec3 q=P*rs+sd; vec3 fw=worley(q,.62); float R=arm?.30:.33; float wob=.035*sin(fw.z*40.+atan(q.y,q.x)*3.); float d=fw.x+wob; float ring=smoothstep(.060,.030,abs(d-R)), rim=smoothstep(.13,.07,abs(d-R)), in_=smoothstep(R,R-.05,d); float on=step(.18,fw.z)*(1.-smoothstep(.72,.9,p.part==9?p.a:0.)); if(p.part==0) on*=smoothstep(.36,.42,abs(p.a-.60)*-1.+.86)+.0; 
-    c=mix(c,vec3(.115,.050,.018),in_*on*.65); c=mix(c,vec3(.012,.012,.030),rim*on*.92); c=mix(c,vec3(.004,.155,.95),ring*on); k.emis=ring*on; k.irid=mix(k.irid,.35,ring*on); k.h+=.0008*rim*on; }
+  if(oral<.5&&!(p.part==0&&p.arc>1.)){ // every ring is a dark island with an electric rim, thin, uneven and brighter on one side
+    float rs=arm?mix(27.,40.,p.a):21.; vec3 q=P*rs+sd+.16*vec3(n2,n3,-n2); vec3 fw=cell(q,.70); float R=.20+.11*fract(fw.z*7.3); vec3 lp=fract(q)-.5; float wob=.030*sin(fw.z*40.+atan(lp.y,lp.x+lp.z)*3.); float d=fw.x+wob; float th=.024+.014*sin(fw.z*90.+atan(lp.z,lp.y)*2.); float ring=smoothstep(th+.018,th-.006,abs(d-R)), halo=smoothstep(R+.17,R+.07,d), in_=smoothstep(R,R-.10,d); float on=step(.16,fw.z)*(1.-smoothstep(.80,.95,p.part==9?p.a:0.));
+    c=mix(c,vec3(.030,.018,.016),halo*on*.88); c=mix(c,vec3(.20,.105,.040),in_*on*.60); vec3 el=mix(vec3(.010,.24,.95),vec3(.05,.52,.98),smoothstep(-.3,.4,lp.y+n2)); c=mix(c,el,ring*on); k.emis=ring*on*.55; k.irid=mix(k.irid,.75,ring*on); k.metal=mix(k.metal,.25,ring*on); k.rough=mix(k.rough,.22,ring*on); k.h+=.0006*halo*on; }
   k.col=c; }`)
 
 // ------------------------------------------------------------------ flapjack octopus
@@ -132,7 +138,7 @@ void paint(Pt p, inout Sk k){
     vec2 q=vec2(p.a,p.b); float r=length(q), an=atan(q.y,q.x); vec3 ir=mix(vec3(.050,.032,.050),vec3(.17,.105,.12),smoothstep(.62,.80,r)*(.6+.6*vnoise(vec2(an*11.,r*5.)))); float pu=length(q*vec2(.94,1.04)); k.col=mix(vec3(.0014,.0014,.0022),ir,smoothstep(.62,.72,pu)); k.col=mix(k.col,vec3(.42,.13,.10),smoothstep(.90,1.0,r)); k.rough=.035; k.h=0.; k.ao=1.-.45*smoothstep(.9,1.12,r); return; }
   vec3 co=srgb(0xE4663F), or_=srgb(0xEE8A5C), dp=srgb(0xA83222), pk=srgb(0xFCB492);
   if(p.side==2.){ cupPaint(p,k,vec3(.98,.84,.76),vec3(.62,.28,.22)); k.trans=.4; return; }
-  vec3 c=mix(co,or_,smoothstep(-.18,.28,n1+n2*.3)); c=mix(c,dp,smoothstep(.10,.42,n2*.8-n1*.5)*.35); float fr=dots(P*58.+sd,.26,.55); c=mix(c,dp*.9,fr*.30); float pf=dots(P*36.+sd+4.,.17,.40); c=mix(c,pk,pf*.55); k.h=.00018*n3+.0008*pf; k.rough=.34+.06*n2; k.trans=.34;
+  vec3 c=mix(co,or_,smoothstep(-.18,.28,n1+n2*.3)); c=mix(c,dp,smoothstep(.10,.42,n2*.8-n1*.5)*.35); float fr=dots(P*58.+sd,.26,.55); c=mix(c,dp*.9,fr*.30); float pf=dots(P*36.+sd+4.,.17,.40); c=mix(c,pk,pf*.55); vec2 st=stipple(P+sd,300.,.5); c=mix(c,st.y<.6?dp:srgb(0xF8A060),st.x*.28); float gel=fbm(P*22.+sd,4); c*=.92+.30*gel; k.h=.00018*n3+.0006*pf+.0010*gel; k.rough=.27+.08*n2; k.trans=.50;
   if(p.part==0){
     if(p.arc==3.){ float r=p.a; k.col=mix(vec3(.02,.008,.008),mix(vec3(.85,.42,.32),vec3(.62,.20,.15),smoothstep(-.1,.4,n2)),smoothstep(.10,.22,r)); k.ao=mix(.4,1.,smoothstep(.05,.4,r)); return; }
     float a=abs(p.b-.5)*2.*3.14159; float ey=length(vec2((p.a-.36)/.24,(a-.98)/.50)); c=mix(c,pk*1.02,smoothstep(1.35,.75,ey)*.55); c=mix(c,dp*.75,smoothstep(.80,.62,ey)*.45); // pale goggles
@@ -140,10 +146,10 @@ void paint(Pt p, inout Sk k){
     c=mix(c,c*vec3(1.05,.88,.84),smoothstep(.6,1.,p.a)*.6); float hem=smoothstep(.20,.0,p.a); c=mix(c,dp,hem*.35); k.ao*=1.-.35*hem;
   } else if(p.part==6){ c=mix(c,pk,smoothstep(.55,1.,p.b)*.55); float vein=pow(.5+.5*sin(p.a*26.+n2*4.),5.)*smoothstep(.1,.4,p.b); c*=1.-.14*vein; k.trans=.5+.2*p.b; k.h+=.0004*vein; }
   else if(p.side==0.){ float v=abs(p.b-.5)*2., oral=smoothstep(.45,.7,v); vec3 un=mix(srgb(0xD8705A),srgb(0xF3B39C),smoothstep(-.15,.2,n2)); c=mix(mix(c,dp,.12),un,oral); 
-    float ci=smoothstep(.10,.03,abs(v-.70))*smoothstep(.3,.1,abs(fract(p.a*15.*1.1)-.5)); c=mix(c,pk,ci*.6); k.trans=.30; }
-  else { float t=p.a, f=p.b, rib=smoothstep(.16,.0,min(f,1.-f)); if(p.side>0.){ c=mix(c,mix(dp,co,.35),rib*.40*(1.-t*.4)); vec2 sp=vec2(t*15.,min(f,1.-f)); float d=length(vec2((fract(sp.x)-.5),(sp.y-.10*(1.-.4*t))*9.)); c=mix(c,pk*1.05,smoothstep(.36,.2,d)*smoothstep(.15,.25,t)*.8); }
+    float ci=smoothstep(.10,.03,abs(v-.70))*smoothstep(.3,.1,abs(fract(p.a*15.*1.1)-.5)); c=mix(c,pk,ci*.25); k.trans=.40; }
+  else { float t=p.a, f=p.b, rib=smoothstep(.16,.0,min(f,1.-f)); if(p.side>0.){ c=mix(c,mix(dp,co,.35),rib*.40*(1.-t*.4)); vec2 sp=vec2(t*15.,min(f,1.-f)); float d=length(vec2((fract(sp.x)-.5),(sp.y-.10*(1.-.4*t))*9.)); c=mix(c,pk*1.05,smoothstep(.50,.12,d)*smoothstep(.15,.25,t)*.20); }
     else { c=mix(srgb(0xC85A48),srgb(0xEE9C84),smoothstep(-.2,.3,n1)); }
-    float wr=ridged(vec3(t*9.,f*3.+sin(t*9.)*.3,sd),4), cr=pow(.5+.5*sin((t+.03*n1)*150.),2.)*smoothstep(.12,.5,t); c*=.80+.22*wr; c*=1.-.07*cr; k.h+=.0022*wr*smoothstep(.1,.6,t)+.00035*cr; float net=worley(vec3(t*30.,f*12.,sd),.9).x; c=mix(c,dp,smoothstep(.55,.85,net)*.16); c=mix(c,pk,smoothstep(.90,.995,p.arc)*.65); k.trans=mix(.34,.62,smoothstep(.2,1.,t)); float hem=smoothstep(.20,.05,t); c=mix(c,dp,hem*.35); k.ao*=1.-.30*hem; }
+    float wr=ridged(vec3(t*9.,f*3.+sin(t*9.)*.3,sd),4), cr=pow(.5+.5*sin((t+.03*n1)*150.),2.)*smoothstep(.12,.5,t); c*=.80+.22*wr; c*=1.-.07*cr; k.h+=.0022*wr*smoothstep(.1,.6,t)+.00035*cr; float net=worley(vec3(t*30.,f*12.,sd),.9).x; c=mix(c,dp,smoothstep(.55,.85,net)*.16); c=mix(c,pk,smoothstep(.90,.995,p.arc)*.65); k.trans=mix(.45,.80,smoothstep(.2,1.,t)); float hem=smoothstep(.20,.05,t); c=mix(c,dp,hem*.35); k.ao*=1.-.30*hem; }
   k.col=c; }`
 
 // ------------------------------------------------------------------ squids
@@ -178,20 +184,20 @@ const reefSquidPaint = /* glsl */ `${PAINT}
 void paint(Pt p, inout Sk k){
   if(p.part==0) p.arc=floor(p.arc+.5); else p.side=floor(p.side+.5); // whole-number codes, whatever interpolation did to them
   vec3 P=p.p; float sd=uSeed*4.1; float n1=fbm(P*11.+sd,4), n2=fbm(P*50.+sd,4), n3=fbm(P*170.+sd,3);
-  if(p.part==7){ vec2 q=vec2(p.a,p.b); float r=length(q), an=atan(q.y,q.x); vec3 ir=mix(vec3(.10,.34,.27),vec3(.72,.86,.74),smoothstep(.54,.95,r)*(.6+.6*vnoise(vec2(an*16.,r*8.)))); ir=mix(ir,vec3(.12,.40,.62),smoothstep(.25,.85,vnoise(vec2(an*2.5,4.)))*.5); float brow=smoothstep(.30,.62,q.y+.0*q.x); ir=mix(ir,vec3(.05,.16,.13),brow*.55);
+  if(p.part==7){ vec2 q=vec2(p.a,p.b); float r=length(q), an=atan(q.y,q.x); vec3 ir=mix(vec3(.050,.120,.090),vec3(.40,.50,.40),smoothstep(.56,.92,r)*(.35+.9*vnoise(vec2(an*18.,r*9.)))); ir=mix(ir,vec3(.10,.26,.34),smoothstep(.25,.85,vnoise(vec2(an*2.5,4.)))*.5); ir=mix(ir,vec3(.48,.34,.12),smoothstep(.55,.9,vnoise(vec2(an*5.,9.)))*.4); float brow=smoothstep(.30,.62,q.y+.0*q.x); ir=mix(ir,vec3(.05,.16,.13),brow*.55);
     k.col=mix(vec3(.0016),ir,smoothstep(.50,.555,length(q*vec2(.94,1.0)))); k.col=mix(k.col,vec3(.10,.20,.17),smoothstep(.90,1.,r)); k.rough=.045; k.h=0.; k.ao=1.-.35*smoothstep(.88,1.1,r); return; }
   if(p.side==2.){ cupPaint(p,k,vec3(.88,.86,.80),vec3(.45,.40,.34)); return; }
   if(p.part==0&&p.arc==3.){ oralPaint(p,k,vec3(.62,.50,.42)); return; }
-  vec3 clr=vec3(.245,.265,.205), wh=vec3(.46,.52,.49), br=vec3(.20,.070,.035); float up=.5; float dens=.5; float fs=250.;
+  vec3 clr=vec3(.225,.225,.150), wh=vec3(.44,.50,.47), br=vec3(.20,.070,.035); float up=.5; float dens=.5; float fs=250.;
   k.rough=.24+.05*n2; k.trans=.75; k.irid=.42; k.metal=.10; k.h=.00006*n3; vec3 c=clr*(.92+.25*n1);
-  if(p.part==0&&p.arc==1.){ float a=abs(p.b-.5)*2.; up=smoothstep(.62,.18,a+n1*.10); dens=mix(.22,.85,up); c=mix(wh,clr,up); c=mix(c,vec3(.13,.27,.25),smoothstep(.2,.7,n1+.35)*up*.45); float mid=exp(-pow(a/.045,2.)); c=mix(c,vec3(.20,.15,.10),mid*.55*smoothstep(.0,.1,p.a)); float bars=smoothstep(.40,.75,.5+.5*sin(p.a*46.+n1*5.))*up; dens+=bars*.45; c*=1.-.20*bars; 
+  if(p.part==0&&p.arc==1.){ float a=abs(p.b-.5)*2.; up=smoothstep(.62,.18,a+n1*.10); dens=mix(.22,.85,up); c=mix(wh,clr,up); c=mix(c,vec3(.13,.27,.25),smoothstep(.2,.7,n1+.35)*up*.45); float mid=exp(-pow(a/.045,2.)); c=mix(c,vec3(.20,.15,.10),mid*.55*smoothstep(.0,.1,p.a)); float bars=smoothstep(.35,.85,.5+.5*sin(p.a*46.+n1*7.))*up; dens+=bars*.45; c*=1.-.28*bars; c=mix(c,vec3(.30,.21,.085),up*.30*smoothstep(-.1,.25,n1)); vec2 gl=beadsC(P,64.,.45); c=mix(c,vec3(.20,.50,.42),gl.x*up*.55); k.irid=max(k.irid,.75*gl.x*up); 
     float sh=exp(-pow((a-.44)/.045,2.)); c=mix(c,vec3(.34,.78,.76),sh*.75); k.irid=mix(k.irid,.85,sh); k.metal=mix(k.metal,.35,sh); k.trans*=mix(1.,.6,up); c*=mix(.35,1.,smoothstep(.0,.03,p.a)); }
   else if(p.part==0&&p.arc==4.){ float a=abs(p.b-.5)*2.*3.14159; up=smoothstep(1.7,.6,a); dens=mix(.25,.95,up); c=mix(wh,clr*.95,up); float ey=length(vec2((p.a-.52)*4.6,(a-1.50)*1.9)); c=mix(c,vec3(.32,.74,.70),smoothstep(1.35,1.0,ey)*.55); k.irid=mix(k.irid,.8,smoothstep(1.35,1.0,ey)); }
   else if(p.part==0){ c=mix(wh,clr,.4); dens=.2; c*=1.-.8*p.side*step(.01,p.side); if(p.arc==2.) c=mix(c,vec3(.10,.08,.07),smoothstep(.1,.8,p.side)*step(p.side,.999)); }
-  else if(p.part==5){ float r=p.b; up=1.; dens=mix(.55,.08,smoothstep(.0,.55,r)); c=mix(clr,wh,smoothstep(.1,.6,r)); float ln=exp(-pow((r-.13)/.022,2.)); c=mix(c,vec3(.45,.92,.95),ln*.85); k.irid=mix(.40,.9,ln); float mus=.5+.5*sin(p.a*560.+n2*2.); c*=.93+.09*mus; k.h+=.00010*mus; float ed=smoothstep(.93,.985,r); c=mix(c,vec3(.55,.80,.86),ed*.6); k.trans=.85; k.a=mix(1.,.70,smoothstep(.15,.6,r)*(1.-ed)); }
+  else if(p.part==5){ float r=p.b; up=1.; dens=mix(.55,.08,smoothstep(.0,.55,r)); c=mix(clr,wh,smoothstep(.1,.6,r)); float ln=exp(-pow((r-.13)/.022,2.)); c=mix(c,vec3(.45,.92,.95),ln*.85); k.irid=mix(.40,.9,ln); float mus=.5+.5*sin(p.a*560.+n2*2.)*fineF(vec3(p.a*90.)); c=mix(c,vec3(.20,.30,.29),smoothstep(.12,.55,r)*.75); c*=.90+.14*mus; k.h+=.00012*mus; float ed=smoothstep(.95,.99,r); c=mix(c,vec3(.40,.62,.64),ed*.45); c*=.70; k.trans=.50; }
   else { float v=abs(p.b-.5)*2.; float oral=smoothstep(.55,.8,v); dens=mix(.75,.1,oral)*(1.-.3*p.a); c=mix(mix(clr,vec3(.42,.36,.27),.35),wh,oral*.8); k.trans=.55; float bl=.5+.5*sin(p.a*34.+n1*4.); dens+=.25*bl*(1.-oral); if(p.uv.y<.5&&p.uv.x>.6) dens=mix(.25,.6,smoothstep(.78,.85,p.a)); }
   // chromatophores: three sizes of ink sac scattered under clear skin
-  vec3 w=worley(P*fs*.52+sd,.95), wa=worley(P*fs+sd+7.,.95), wb=worley(P*fs*1.9+sd+3.,.95); float d1=smoothstep(.36,.24,w.x)*step(1.-dens*.75,w.z), d2=smoothstep(.36,.22,wa.x)*step(1.-dens*.85,wa.z), d3=smoothstep(.38,.2,wb.x)*step(1.-dens*.6,wb.z);
+  vec3 w=cell(P*fs*.52+sd,.95), wa=cell(P*fs+sd+7.,.95), wb=cell(P*fs*1.9+sd+3.,.95); float d1=smoothstep(.36,.24,w.x)*step(1.-dens*.75,w.z), d2=smoothstep(.36,.22,wa.x)*step(1.-dens*.85,wa.z), d3=smoothstep(.38,.2,wb.x)*step(1.-dens*.6,wb.z);
   c=mix(c,vec3(.42,.19,.055),d3*.55); c=mix(c,br,d2*.75); c=mix(c,vec3(.11,.030,.022),d1*.85); k.irid*=1.-.7*max(d1,d2); k.trans*=1.-.35*max(d1,d2);
   k.col=c; }`
 const archiPaint = /* glsl */ `${PAINT}
@@ -203,14 +209,14 @@ void paint(Pt p, inout Sk k){
     float r=p.arc, an=p.b*6.28318; cupPaint(p,k,vec3(.78,.66,.52),vec3(.42,.16,.12)); float th=smoothstep(.2,.8,.5+.5*sin(an*16.)); k.col=mix(k.col,vec3(.62,.42,.20)*(.5+.7*th),smoothstep(.40,.52,r)*(1.-smoothstep(.66,.78,r))); return; }
   if(p.part==0&&p.arc==3.){ oralPaint(p,k,vec3(.55,.22,.16)); return; }
   vec3 rd=vec3(.195,.030,.018), dk=vec3(.080,.011,.010), pk=vec3(.50,.17,.105), sil=vec3(.62,.56,.48);
-  vec3 c=mix(rd,dk,smoothstep(-.05,.35,n1)); c=mix(c,pk,smoothstep(.10,.40,-n1+n2*.3)*.55); float fl=fbm(vec3(P.xy*70.,P.z*16.)+sd+5.,5); float peel=smoothstep(.06,.12,fl+n2*.18-.03); // the thin red skin flakes away from silver beneath
+  vec3 c=mix(rd,dk,smoothstep(-.05,.35,n1)); c=mix(c,pk,smoothstep(.10,.40,-n1+n2*.3)*.55); float fl=fbm(vec3(P.xy*95.,P.z*9.)+sd+5.,5)-.05*(1.-smoothstep(-.1,.2,fbm(P*vec3(14.,14.,5.)+9.,3))); float peel=smoothstep(.05,.16,fl+n2*.22-.05); // the thin red skin flakes away from silver beneath
   float lim=1.; if(p.part==9){ float v=abs(p.b-.5)*2.; float oral=smoothstep(.55,.8,v); c=mix(c,vec3(.62,.36,.27)*(.9+.3*n2),oral*.85); peel*=1.-oral; lim=.55; } if(p.part==0&&p.arc==4.) lim=.5;
-  float edge=smoothstep(.03,.08,fl+n2*.18-.03)*(1.-peel); peel*=lim; c=mix(c,sil*(.8+.35*n2+.12*sin(P.z*900.+n1*9.)),peel*.88); c=mix(c,dk,edge*.5); k.h=.00010*n3-.00030*peel+.00020*edge+.00022*n1; k.rough=mix(.36,.24,peel)+.05*n2; k.metal=.42*peel; k.irid=.30*peel; k.trans=.06;
+  float edge=smoothstep(.01,.07,fl+n2*.22-.05)*(1.-peel); peel*=lim*.85; float wrk=ridged(vec3(P.xy*60.,P.z*14.)+sd,4); c*=.80+.32*wrk; k.rough+=.0; c=mix(c,sil*(.8+.35*n2+.12*sin(P.z*900.+n1*9.)),peel*.88); c=mix(c,dk,edge*.5); k.h=.00010*n3-.00030*peel+.00020*edge+.00022*n1+.00045*wrk; k.rough=mix(.36,.24,peel)+.05*n2; k.metal=.42*peel; k.irid=.30*peel; k.trans=.06;
   if(p.part==0&&p.arc==1.){ float a=abs(p.b-.5)*2.; c*=mix(1.1,.92,smoothstep(.6,1.,a)); c*=mix(.3,1.,smoothstep(.0,.03,p.a)); }
   if(p.part==0&&p.arc==4.){ float a=abs(p.b-.5)*2.*3.14159; float ey=length(vec2((p.a-.52)*4.2,(a-1.50)*1.9)); c=mix(c,dk*.7,smoothstep(1.35,.95,ey)*.7); }
   if(p.part==0&&p.arc==2.) c=mix(c,vec3(.03,.006,.006),smoothstep(.1,.8,p.side));
   if(p.part==5){ float mus=.5+.5*sin(p.a*330.+n2*3.); c*=.90+.14*mus; c=mix(c,pk,smoothstep(.75,1.,p.b)*.4); k.trans=.25+.3*p.b; k.h+=.00012*mus; }
-  vec3 w=worley(P*vec3(420.),.95); c=mix(c,dk*.6,smoothstep(.30,.16,w.x)*step(.55,w.z)*(1.-peel)*.6); k.col=c; }`
+  vec3 w=cell(P*vec3(420.),.95); c=mix(c,dk*.6,smoothstep(.30,.16,w.x)*step(.55,w.z)*(1.-peel)*.6); vec2 st=stipple(P+sd,700.,.5); c=mix(c,vec3(.30,.05,.03),st.x*.35*(1.-peel)); k.col=c; }`
 
 // ------------------------------------------------------------------ broadclub cuttlefish
 const C = { body: [0, .505, .62, 1] as Rect, head: [.63, .68, .995, 1] as Rect, fin: [0, .255, .62, .495] as Rect, fin2: [0, .005, .62, .245] as Rect, arm: [.63, .365, .995, .67] as Rect, armB: [.63, .10, .995, .355] as Rect, suck: [.90, .005, .945, .09] as Rect, oral: [.95, .005, .995, .09] as Rect, fun: [.76, .005, .89, .09] as Rect }
@@ -252,14 +258,14 @@ void paint(Pt p, inout Sk k){
   if(p.side==2.){ cupPaint(p,k,vec3(.84,.78,.66),vec3(.42,.32,.24)); return; }
   if(p.part==0&&p.arc==3.){ oralPaint(p,k,vec3(.60,.46,.34)); return; }
   vec3 dk=vec3(.105,.058,.028), br=vec3(.27,.165,.080), sn=vec3(.56,.44,.27), wh=vec3(.82,.79,.68);
-  vec3 w=worley(P*150.+sd,.95), w2=worley(P*52.+sd+2.,.9); float grain=sqrt(sat(1.-w.x*1.35)), pap=smoothstep(.32,.0,w2.x)*step(.62,w2.z);
-  vec3 c=mix(br,sn,smoothstep(-.10,.25,n1+.3*n2)); float up=1.; k.h=.00035*grain+.0015*pap+.00015*n3; k.rough=.46+.06*n2; k.trans=.10;
+  vec3 w=cell(P*150.+sd,.95), w2=cell(P*52.+sd+2.,.9); float grain=sqrt(sat(1.-w.x*1.35)), pap=smoothstep(.32,.0,w2.x)*step(.62,w2.z);
+  vec3 c=mix(br,sn,smoothstep(-.10,.25,n1+.3*n2)); float up=1.; vec2 st=stipple(P+sd,360.,.62); c=mix(c,st.y<.5?dk:vec3(.46,.26,.07),st.x*.40); float fold=ridged(P*vec3(20.,20.,13.)+sd,4); k.h=.00030*grain+.0021*pap*pap+.00015*n3+.0009*fold; k.rough=.42+.08*n2; k.trans=.12;
   if(p.part==0&&p.arc==1.){ float a=abs(p.b-.5)*2.*3.14159; up=smoothstep(1.75,1.50,a); // zebra: wandering bars, broken along the middle
-    float x=p.a*17.+n1*2.6+.55*sin(a*2.6+p.a*9.)+.25*n2; float bar=smoothstep(-.30,.42,sin(x*3.14159)+.18*n2); vec3 z=mix(dk,mix(sn,wh,.42),bar); float mid=smoothstep(.55,.18,a+.10*n1); z=mix(z,mix(br,sn,smoothstep(-.2,.2,n2)),mid*.75); c=mix(c*.95,z,.80);
+    float x=p.a*17.+n1*2.6+.55*sin(a*2.6+p.a*9.)+.25*n2; float bar=smoothstep(-.55,.60,sin(x*3.14159)+.42*n2+.30*n3); vec3 z=mix(dk,mix(sn,wh,.42),bar); float mid=smoothstep(.55,.18,a+.10*n1); z=mix(z,mix(br,sn,smoothstep(-.2,.2,n2)),mid*.75); c=mix(c*.95,mix(z,z*(st.y<.5?vec3(.55,.45,.38):vec3(1.05,.85,.6)),st.x*.5),.80); c*=.88+.20*fold;
     float sp=dots(P*42.+sd,.24,.42); c=mix(c,wh,sp*.60); vec3 un=mix(vec3(.74,.72,.64),vec3(.55,.62,.60),smoothstep(0.,.3,n1)); c=mix(un,c,up); k.h*=mix(.25,1.,up); k.irid=mix(.30,.04,up); k.trans=mix(.25,.08,up); float edge=exp(-pow((a-1.60)/.06,2.)); c=mix(c,vec3(.30,.66,.78),edge*.55); k.irid=mix(k.irid,.7,edge); c*=mix(.35,1.,smoothstep(.0,.03,p.a)); }
   else if(p.part==0&&p.arc==4.){ float a=abs(p.b-.5)*2.*3.14159; up=smoothstep(2.3,1.9,a); c=mix(c,mix(br,dk,.4),smoothstep(-.1,.25,n2)*.5); float ey=length(vec2((p.a-.50)*6.6,(a-1.32)*2.35)); float lid=smoothstep(1.32,.96,ey); c=mix(c,dk*1.1,lid*.55*step(a,1.5)+lid*.25); c=mix(c,wh,smoothstep(.12,.04,abs(ey-1.55))*.55); float bl=smoothstep(.35,.0,length(vec2((p.a-.78)*3.,a*1.0))); c=mix(c,wh*.9,bl*.55); c=mix(vec3(.70,.66,.56),c,up); c=mix(c,wh,dots(P*60.+sd,.22,.35)*.6*up); }
   else if(p.part==0){ c=mix(vec3(.72,.67,.56),sn,.3); c=mix(c,vec3(.08,.05,.04),smoothstep(.1,.8,p.side)*step(p.side,.999)); if(p.side>.999) c=vec3(.03); k.h*=.3; }
-  else if(p.part==5){ float r=p.b; float b2=smoothstep(-.1,.5,sin((p.a*17.*1.02+.4)*3.14159+n2*1.5)); c=p.side>0.||true?mix(mix(br,sn,b2),vec3(.62,.60,.52),smoothstep(.15,.75,r)):c; float ln=exp(-pow((r-.17)/.026,2.)), ln2=exp(-pow((r-.965)/.018,2.)); c=mix(c,vec3(.32,.72,.92),ln*.85); c=mix(c,wh,ln2*.85); k.irid=mix(.22,.85,ln); float mus=.5+.5*sin(p.a*640.+n2*2.); c*=.92+.10*mus; k.h=.00012*mus; k.trans=.80; k.rough=.30; k.a=mix(1.,.72,smoothstep(.2,.65,r)*(1.-ln2)); }
+  else if(p.part==5){ float r=p.b; float b2=smoothstep(-.1,.5,sin((p.a*17.*1.02+.4)*3.14159+n2*1.5)); c=p.side>0.||true?mix(mix(br,sn,b2),vec3(.62,.60,.52),smoothstep(.15,.75,r)):c; float ln=exp(-pow((r-.17)/.026,2.)), ln2=exp(-pow((r-.965)/.018,2.)); c=mix(c,vec3(.32,.72,.92),ln*.85); c=mix(c,wh,ln2*.85); k.irid=mix(.22,.85,ln); float mus=.5+.5*sin(p.a*640.+n2*2.); c*=.92+.10*mus; c=mix(c,vec3(.34,.40,.38),smoothstep(.35,.9,r)*(1.-ln2)*.55); c*=.78; k.h=.00012*mus; k.trans=.50; k.rough=.28; }
   else { float v=abs(p.b-.5)*2.; float oral=smoothstep(.62,.82,v), t=p.a; float x=sin(t*30.+n1*5.); c=mix(c,mix(dk,br,.5),smoothstep(.1,.7,x)*.55); c=mix(c,sn*1.05,smoothstep(.0,-.8,x)*.4); float ln=exp(-pow((v-.42)/.035,2.)); c=mix(c,wh,ln*.75*smoothstep(1.,.75,t)); c=mix(c,wh,dots(P*70.+sd,.24,.35)*.45*(1.-oral)); c=mix(c,vec3(.68,.60,.48),oral*.85); k.trans=mix(.12,.40,smoothstep(.6,1.,t)); k.irid=.06; c=mix(c,vec3(.70,.62,.42),smoothstep(.78,1.,t)*.5); }
   k.col=c; }`
 

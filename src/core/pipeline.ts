@@ -1,18 +1,18 @@
 import {
   WebGLRenderer, WebGLRenderTarget, HalfFloatType, UnsignedByteType, DepthTexture, UnsignedIntType, LinearFilter, NearestFilter, Scene, PerspectiveCamera,
-  ShaderMaterial, Vector2, Vector3, Matrix4, OrthographicCamera, LessEqualCompare, Vector4, Object3D, Mesh, Material, Texture, FloatType,
+  RGFormat, ShaderMaterial, Vector2, Vector3, Matrix4, OrthographicCamera, LessEqualCompare, Vector4, Object3D, Mesh, Material, Texture, FloatType,
 } from 'three'
 import { blit, fsMat } from './fsquad'
 import { GLSL_NOISE } from './glsl'
 import { GLSL_WATER, W } from '../water/optics'
 import { SHADOW_VP } from '../fish/kit/material'
 
-export interface Quality { samples: number; shadow: number; rays: number; raySteps: number; maxPixels: number; causticRes: number; causticGrid: number; heroTex: number; density: number }
+export interface Quality { sky?: number; samples: number; shadow: number; rays: number; raySteps: number; maxPixels: number; causticRes: number; causticGrid: number; heroTex: number; density: number; /** hollows darkened in screen space: directions, steps */ ao: [number, number] }
 export const QUALITY: Record<string, Quality> = {
-  low: { samples: 0, shadow: 1024, rays: 4, raySteps: 12, maxPixels: 1.1e6, causticRes: 512, causticGrid: 192, heroTex: 1024, density: 0.45 },
-  medium: { samples: 4, shadow: 1536, rays: 3, raySteps: 18, maxPixels: 2.0e6, causticRes: 768, causticGrid: 256, heroTex: 2048, density: 0.75 },
-  high: { samples: 4, shadow: 2048, rays: 3, raySteps: 26, maxPixels: 3.4e6, causticRes: 1024, causticGrid: 384, heroTex: 2048, density: 1 },
-  ultra: { samples: 4, shadow: 3072, rays: 2, raySteps: 36, maxPixels: 6.0e6, causticRes: 1024, causticGrid: 448, heroTex: 4096, density: 1.35 },
+  low: { sky: 1024, samples: 0, shadow: 1024, rays: 4, raySteps: 12, maxPixels: 1.1e6, causticRes: 512, causticGrid: 192, heroTex: 1024, density: 0.45, ao: [0, 0] },
+  medium: { sky: 1024, samples: 4, shadow: 1536, rays: 3, raySteps: 18, maxPixels: 2.0e6, causticRes: 768, causticGrid: 256, heroTex: 2048, density: 0.75, ao: [2, 3] },
+  high: { sky: 2048, samples: 4, shadow: 2048, rays: 3, raySteps: 26, maxPixels: 3.4e6, causticRes: 1024, causticGrid: 384, heroTex: 2048, density: 1, ao: [2, 4] },
+  ultra: { sky: 2048, samples: 4, shadow: 3072, rays: 2, raySteps: 36, maxPixels: 6.0e6, causticRes: 1024, causticGrid: 448, heroTex: 4096, density: 1.35, ao: [3, 5] },
 }
 
 /** Anything that casts a shadow registers the material to use from the sun's point of view. */
@@ -29,6 +29,10 @@ export class Pipeline {
     dof: { value: new Vector4(0, 10, 0, 0) }, wet: { value: 0 }, sat: { value: 1.08 }, rayGain: { value: 1 }, speed: { value: 0 }, grain: { value: 0.022 },
   }
   casters = new Set<Mesh>()
+  /** Rooted scenery, gathered for the sun only when a shadow map asks for it. */
+  ground: { shade: Scene[]; shadow(which: 0 | 1, c: Vector3, sun: Vector3, half: number): void } | null = null
+  private farAt = new Vector3(1e9, 0, 0); private farAge = 0
+  hollow: WebGLRenderTarget | null = null; private hollow2: WebGLRenderTarget | null = null; private aoMat: ShaderMaterial; private aoBlur: ShaderMaterial
 
   constructor(public r: WebGLRenderer, public q: Quality) {
     const mk = () => { const d = new DepthTexture(q.shadow, q.shadow, UnsignedIntType); d.compareFunction = LessEqualCompare; d.minFilter = d.magFilter = LinearFilter; return new WebGLRenderTarget(q.shadow, q.shadow, { depthTexture: d, minFilter: NearestFilter, magFilter: NearestFilter }) }
@@ -59,6 +63,19 @@ export class Pipeline {
         }
         o=vec4(uB*uSunE*ph*max(sum,-6.)*1.5,D);
       }`, { ...W, ...cam })
+    // ambient occlusion: how much of the hemisphere over each point is open, felt out along a few directions of the depth picture
+    this.aoMat = fsMat(/* glsl */ `
+      in vec2 vUv; out vec4 o; uniform highp sampler2D uDepth; uniform vec4 uP; uniform vec2 uNF; uniform float uFrame; // uP: tan half fov x,y, pixels per radian, -
+      const float PI=3.14159265; float zAt(vec2 u){ float z=textureLod(uDepth,u,0.).r*2.-1.; return 2.*uNF.x*uNF.y/(uNF.y+uNF.x-z*(uNF.y-uNF.x)); }
+      vec3 at(vec2 u){ float z=zAt(u); return vec3((u*2.-1.)*uP.xy*z,-z); }
+      void main(){ vec3 P=at(vUv); float D=-P.z; if(D>70.){ o=vec4(1.,D,0.,1.); return; } vec2 tx=1./vec2(textureSize(uDepth,0));
+        vec3 a=at(vUv+vec2(tx.x,0.))-P,b=P-at(vUv-vec2(tx.x,0.)),c=at(vUv+vec2(0.,tx.y))-P,d=P-at(vUv-vec2(0.,tx.y)); vec3 N=normalize(cross(abs(a.z)<abs(b.z)?a:b,abs(c.z)<abs(d.z)?c:d)), V=normalize(-P);
+        float R=mix(.5,2.2,smoothstep(1.,14.,D)), px=min(R*uP.z/D,220.); float n0=fract(52.9829189*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715)))), n1=fract(n0*7.77+fract(dot(gl_FragCoord.yx,vec2(.0291,.7113)))), vis=0.;
+        for(int s=0;s<${Math.max(1, q.ao[0])};s++){ float ph=(float(s)+n0)*PI/${Math.max(1, q.ao[0]).toFixed(1)}; vec2 dr=vec2(cos(ph),sin(ph)); vec3 sd=vec3(dr,0.), od=sd-dot(sd,V)*V, ax=normalize(cross(sd,V)), pn=N-ax*dot(N,ax); float pl=length(pn), cn=clamp(dot(pn,V)/max(pl,1e-4),-1.,1.), n=sign(dot(od,pn))*acos(cn); vec2 h=vec2(-1.);
+          for(int k=0;k<2;k++) for(int i=0;i<${Math.max(1, q.ao[1])};i++){ float t=(float(i)+n1)/${Math.max(1, q.ao[1]).toFixed(1)}; t=t*t+.012; vec2 u=vUv+dr*(k==0?t:-t)*px*tx; if(any(lessThan(u,vec2(0.)))||any(greaterThan(u,vec2(1.)))) break; vec3 v=at(u)-P; float l=length(v); float f=clamp(1.-l/(R*1.25),0.,1.); h[k]=max(h[k],mix(-1.,dot(v,V)/max(l,1e-4),min(1.,f*1.8))); }
+          float h0=n+max(-acos(h.y)-n,-PI*.5), h1=n+min(acos(h.x)-n,PI*.5); vis+=pl*((cn+2.*h0*sin(n)-cos(2.*h0-n))+(cn+2.*h1*sin(n)-cos(2.*h1-n)))*.25; }
+        vis=clamp(vis/${Math.max(1, q.ao[0]).toFixed(1)},0.,1.); o=vec4(mix(vis,1.,smoothstep(30.,70.,D)),D,0.,1.); }`, { uDepth: cam.uDepth, uP: { value: new Vector4() }, uNF: cam.uNF, uFrame: cam.uFrame })
+    this.aoBlur = fsMat(`in vec2 vUv; out vec4 o; uniform sampler2D tA; uniform vec2 uDir; void main(){ vec2 c=texture(tA,vUv).rg; float s=c.r*.28,w=.28; for(int i=1;i<=3;i++) for(int k=-1;k<=1;k+=2){ vec2 q=texture(tA,vUv+uDir*float(i*k)).rg; float g=.2*exp(-float(i*i)*.12)*exp(-abs(q.g-c.g)/(.03+c.g*.02)); s+=q.r*g; w+=g; } o=vec4(s/w,c.g,0.,1.); }`, { tA: { value: null }, uDir: { value: new Vector2() } })
     this.blurMat = fsMat(/* glsl */ `
       in vec2 vUv; out vec4 o; uniform sampler2D tA; uniform vec2 uDir;
       void main(){ vec4 c=texture(tA,vUv); vec3 s=c.rgb*.2; float w=.2; 
@@ -80,8 +97,9 @@ export class Pipeline {
         o=vec4(mix(texture(tB,vUv).rgb,s/16.,uMix),1.); }`, { tA: { value: null }, tB: { value: null }, uTx: { value: new Vector2() }, uMix: { value: 0.6 } })
     this.comp = fsMat(/* glsl */ `
       ${GLSL_NOISE}
-      in vec2 vUv; out vec4 o; uniform sampler2D tA,tB,tR; uniform highp sampler2D uDepth; uniform mat4 uInvVP; uniform vec3 uCam; uniform vec2 uTx;
-      uniform float exposure,bloom,vignette,fade,wet,sat_,rayGain,speed,uTime; uniform vec3 fadeCol; uniform vec4 dof;
+      ${GLSL_WATER}
+      in vec2 vUv; out vec4 o; uniform sampler2D tA,tB,tR,tO; uniform highp sampler2D uDepth; uniform mat4 uInvVP; uniform vec2 uTx;
+      uniform float exposure,bloom,vignette,fade,wet,sat_,rayGain,speed; uniform vec3 fadeCol; uniform vec4 dof;
       // AgX-style display transform: colours bleach gracefully instead of clipping to neon
       vec3 agx(vec3 c){
         const mat3 M=mat3(.842479062253094,.0423282422610123,.0423756549057051,.0784335999999992,.878468636469772,.0784336,.0792237451477643,.0791661274605434,.879142973793104);
@@ -98,23 +116,26 @@ export class Pipeline {
         vec2 ts=vec2(textureSize(tR,0)); vec2 p=u*ts-.5, i=floor(p), f=p-i; vec3 s=vec3(0.); float w=1e-4;
         for(int y=0;y<=1;y++) for(int x=0;x<=1;x++){ vec4 q=texelFetch(tR,clamp(ivec2(i)+ivec2(x,y),ivec2(0),ivec2(ts)-1),0); float b=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y); b*=1./(.02+abs(q.a-D)/(1.+D*.1)); s+=q.rgb*b; w+=b; }
         return s/w; }
+      float aoUp(vec2 u,float D){ vec2 ts=vec2(textureSize(tO,0)),p=u*ts-.5,i=floor(p),f=p-i; float s=0.,w=1e-4; for(int y=0;y<=1;y++) for(int x=0;x<=1;x++){ vec2 q=texelFetch(tO,clamp(ivec2(i)+ivec2(x,y),ivec2(0),ivec2(ts)-1),0).rg; float b=(x==0?1.-f.x:f.x)*(y==0?1.-f.y:f.y)+.02; b/=.02+abs(q.g-D)/(.3+D*.05); s+=q.r*b; w+=b; } return s/w; }
       void main(){
         vec2 u=vUv, c=u-.5;
         if(wet>.001){ float n=vnoise(vec3(u*vec2(7.,4.)+vec2(0.,uTime*1.4),uTime*.4)); u+=(vec2(n,vnoise(vec3(u*6.+9.,uTime)))-.5)*wet*.05; }
         float r2=dot(c,c); float ca=.0012+speed*.004; vec2 d=c*r2*ca*4.;
         vec3 col; float D=dist(u);
         if(dof.x>.001){ // gather blur for photo mode and small fish
-          float co=clamp(abs(D-dof.y)/D*dof.x,0.,dof.z); if(D<dof.y) co*=.7; vec3 s=texture(tA,u).rgb; float w=1.; float g=2.399963; float a0=ign_(gl_FragCoord.xy)*6.28;
+          float co=clamp(abs(D-dof.y)/D*dof.x,0.,dof.z); if(D<dof.y) co*=.7; vec3 s=texture(tA,u).rgb; float w=1.; float g=2.399963; float a0=ign(gl_FragCoord.xy)*6.28;
           for(int i=1;i<=40;i++){ float rr=sqrt(float(i)/40.); vec2 of=vec2(cos(a0+float(i)*g),sin(a0+float(i)*g))*rr*co*uTx*vec2(1.,1.); float dd=dist(u+of); float cs=clamp(abs(dd-dof.y)/dd*dof.x,0.,dof.z); float ww=dd<D-.05*D? smoothstep(rr*co-2.,rr*co+2.,cs)+.02 : 1.; s+=min(texture(tA,u+of).rgb,vec3(20.))*ww; w+=ww; }
           col=s/w;
         } else col=vec3(texture(tA,u+d).r,texture(tA,u).g,texture(tA,u-d).b);
+        ${q.ao[0] ? `{ // hollows are dark, but the water between you and them still glows
+          vec4 hw=uInvVP*vec4(vec3(u,.5)*2.-1.,1.); vec3 rd=normalize(hw.xyz/hw.w-uCam); float a=aoUp(u,D); vec3 I=uRoom>.5?vec3(.16,.068,.028)*(1.-exp(-D*.055)):uCam.y<0.?inscatter(uCam,rd,min(D,rd.y>1e-3?-uCam.y/rd.y:D)):vec3(0.); a=mix(a,1.,smoothstep(1.2,5.,lum(col))); vec3 su=max(col-I,0.); vec3 tint=su/max(lum(su),1e-3); col=min(col,I)+su*pow(vec3(a),mix(vec3(1.05),1.15-.3*sat(tint),.6)); }` : ''}
         col=max(col+rayUp(u,D)*rayGain,0.);
         col=mix(col,texture(tB,u).rgb,bloom);
         col*=exposure*(1.-vignette*smoothstep(.12,.75,r2*1.9));
         col=agx(col); col=mix(col,fadeCol,fade);
         o=vec4(pow(col,vec3(1./2.2)),1.);
-      }`.replace('void main(){\n        vec2 u=vUv, c', 'float ign_(vec2 p){ return fract(52.9829189*fract(dot(p, vec2(.06711056,.00583715)))); }\n      void main(){\n        vec2 u=vUv, c'),
-      { tA: { value: null }, tB: { value: null }, tR: { value: null }, ...cam, uCam: W.uCam, uTx: { value: new Vector2() }, uTime: W.uTime, ...this.fx, sat_: this.fx.sat })
+      }`,
+      { tA: { value: null }, tB: { value: null }, tR: { value: null }, tO: { value: null }, ...W, ...cam, uTx: { value: new Vector2() }, ...this.fx, sat_: this.fx.sat })
     this.fin = fsMat(/* glsl */ `
       in vec2 vUv; out vec4 o; uniform sampler2D tA; uniform vec2 uTx; uniform float grain,uTime;
       float L(vec3 c){ return dot(c,vec3(.299,.587,.114)); }
@@ -138,12 +159,13 @@ export class Pipeline {
     w = Math.max(2, Math.round(w * k)); h = Math.max(2, Math.round(h * k))
     if (w === this.w && h === this.h) return
     this.w = w; this.h = h
-    this.main?.dispose(); this.ldr?.dispose(); this.ray?.dispose(); this.ray2?.dispose(); this.mips.forEach(m => m.dispose())
+    this.main?.dispose(); this.ldr?.dispose(); this.ray?.dispose(); this.ray2?.dispose(); this.mips.forEach(m => m.dispose()); this.hollow?.dispose(); this.hollow2?.dispose()
     const depth = new DepthTexture(w, h, FloatType); depth.minFilter = depth.magFilter = NearestFilter
     this.main = new WebGLRenderTarget(w, h, { type: HalfFloatType, samples: this.q.samples, depthTexture: depth, minFilter: LinearFilter, magFilter: LinearFilter })
     this.ldr = new WebGLRenderTarget(w, h, { type: UnsignedByteType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter })
     const rw = Math.ceil(w / this.q.rays), rh = Math.ceil(h / this.q.rays), o = { type: HalfFloatType, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter } as const
     this.ray = new WebGLRenderTarget(rw, rh, o); this.ray2 = new WebGLRenderTarget(rw, rh, o)
+    if (this.q.ao[0]) { const k = { type: HalfFloatType, format: RGFormat, depthBuffer: false, minFilter: LinearFilter, magFilter: LinearFilter } as const; this.hollow = new WebGLRenderTarget(w >> 1, h >> 1, k); this.hollow2 = new WebGLRenderTarget(w >> 1, h >> 1, k) }
     this.mips = []; let mw = w >> 1, mh = h >> 1
     for (let i = 0; i < 6 && mw > 4 && mh > 4; i++) { this.mips.push(new WebGLRenderTarget(mw, mh, o)); mw >>= 1; mh >>= 1 }
     this.r.setDrawingBufferSize(Math.round(cssW * Math.min(dpr, w / cssW > 1 ? dpr : 1)), Math.round(cssH * Math.min(dpr, w / cssW > 1 ? dpr : 1)), 1)
@@ -164,6 +186,7 @@ export class Pipeline {
     scene.traverseVisible(ob => { const me = ob as Mesh; if (!me.isMesh && !(ob as any).isPoints && !(ob as any).isLine) return; if (this.casters.has(me) && me.userData.depth && (!far || !me.userData.nearOnly)) { swapped.push([me, me.material]); me.material = me.userData.depth } else hidden.push(me) })
     for (const h of hidden) h.visible = false
     this.r.setRenderTarget(rt); this.r.clear(); this.r.render(scene, c)
+    if (this.ground && W.uRoom.value < .5) { this.ground.shadow(far ? 1 : 0, center, L, half); this.r.render(this.ground.shade[far ? 1 : 0], c) }
     for (const h of hidden) h.visible = true
     for (const [me, mt] of swapped) me.material = mt
   }
@@ -171,14 +194,15 @@ export class Pipeline {
   render(scene: Scene, cam: PerspectiveCamera, focus: Vector3, focusSize: number) {
     const r = this.r
     cam.updateMatrixWorld(); W.uCam.value.setFromMatrixPosition(cam.matrixWorld)
-    const n = Math.max(7, focusSize * 2.6), ctr = focus
+    const n = Math.max(10, focusSize * 2.6), ctr = focus, wide = Math.max(n * 3.2, 62)
     this.shadowFor(ctr, n, this.sh0, W.uShM0.value, false, scene)
-    this.shadowFor(ctr, Math.max(n * 3.2, 60), this.sh1, W.uShM1.value, true, scene)
+    if (++this.farAge > 5 || this.farAt.distanceToSquared(ctr) > (wide * .12) ** 2 || W.uRoom.value > .5) { this.farAge = 0; this.farAt.copy(ctr); this.shadowFor(ctr, wide, this.sh1, W.uShM1.value, true, scene) } // the wide map changes slowly
     W.uShOn.value = 1
     r.setRenderTarget(this.main); r.setClearColor(0, 1); r.clear(); r.render(scene, cam)
     const inv = this.rayMat.uniforms.uInvVP.value as Matrix4; inv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse).invert()
     this.rayMat.uniforms.uDepth.value = this.main.depthTexture; this.rayMat.uniforms.uFrame.value = (this.rayMat.uniforms.uFrame.value + 1) % 64
     blit(r, this.rayMat, this.ray)
+    if (this.hollow && this.hollow2) { const u = this.aoMat.uniforms, t = Math.tan(cam.fov * Math.PI / 360) / cam.zoom; u.uP.value.set(t * cam.aspect, t, this.h / (2 * t), 0); u.uNF.value.set(cam.near, cam.far); blit(r, this.aoMat, this.hollow); const b = this.aoBlur.uniforms; b.tA.value = this.hollow.texture; b.uDir.value.set(1 / this.hollow.width, 0); blit(r, this.aoBlur, this.hollow2); b.tA.value = this.hollow2.texture; b.uDir.value.set(0, 1 / this.hollow.height); blit(r, this.aoBlur, this.hollow); this.comp.uniforms.tO.value = this.hollow.texture }
     const bt = this.blurMat.uniforms
     bt.tA.value = this.ray.texture; bt.uDir.value.set(1.15 / this.ray.width, 0); blit(r, this.blurMat, this.ray2)
     bt.tA.value = this.ray2.texture; bt.uDir.value.set(0, 1.15 / this.ray.height); blit(r, this.blurMat, this.ray)

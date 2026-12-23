@@ -125,7 +125,7 @@ export interface SheetOpts {
   P: (t: number, r: number) => V3
   thick: (t: number, r: number) => number
   rootNormal?: (t: number, side: number, p: V3) => V3   // body normal to melt into at the root
-  rootBlend?: number
+  rootBlend?: number; /** keep the body's own normal up to here, for fins that grow out of the flesh */ rootHold?: number
   pivot?: V3; axis?: V3; s?: (p: V3) => number
   rBias?: number
   sideUV?: Rect      // separate paint for the second face
@@ -150,11 +150,11 @@ export function finSheet(b: MeshBuilder, o: SheetOpts) {
       return { p, uv: ruv(rect, t, r), part: o.part, flex: r * (o.flexMul ?? 1), s: o.s ? o.s(p) : undefined, pivot: o.pivot, axis: o.axis, pt: [t, r, 0, side], x: o.xchan?.(t, r) }
     }, { flip: side < 0 })
     if (o.rootNormal) {
-      const rb = o.rootBlend ?? 0.12
+      const rb = o.rootBlend ?? 0.12, hold = o.rootHold ?? 0
       for (let i = 0; i <= o.nt; i++) for (let j = 0; j <= o.nr; j++) {
         const r = Math.pow(j / o.nr, o.rBias ?? 1); if (r > rb) break
-        const k = 1 - r / rb, id = g.at(i, j)
-        b.setNormal(id, v3.norm(v3.mix(b.normalAt(id), o.rootNormal(i / o.nt, side, [b.pos[id * 3], b.pos[id * 3 + 1], b.pos[id * 3 + 2]]), k * k * 0.85)))
+        const k = Math.min(1, 1 - (r - hold) / (rb - hold)), id = g.at(i, j), w = hold ? k * k * (3 - 2 * k) : k * k * 0.85
+        b.setNormal(id, v3.norm(v3.mix(b.normalAt(id), o.rootNormal(i / o.nt, side, [b.pos[id * 3], b.pos[id * 3 + 1], b.pos[id * 3 + 2]]), w)))
       }
     }
   }
@@ -164,13 +164,13 @@ export interface EyeOpts { center: V3; normal: V3; radius: number; bulge: number
 /** A domed eyeball; its flat texture disc is painted as iris + pupil. */
 export function eye(b: MeshBuilder, o: EyeOpts) {
   const n = v3.norm(o.normal), up0: V3 = o.up ?? [0, 1, 0]
-  const right = v3.norm(v3.cross(up0, n)), up = v3.cross(n, right), seg = o.seg ?? 28
+  const right = v3.norm(v3.cross(up0, n)), up = v3.cross(n, right), seg = o.seg ?? 28, fw = right[2] < -.2 ? -1 : 1 // painter x points forward on both sides of the head
   b.grid(Math.round(seg / 2), seg, (r, a) => {
     const th = a * Math.PI * 2, q = r * 1.18 // go past the rim so the socket never gaps
     const rr = Math.min(q, 1), h = Math.sqrt(Math.max(0, 1 - rr * rr * 0.96)) * o.bulge - (q > 1 ? (q - 1) * 3 * o.bulge : 0)
     const x = Math.cos(th) * q * o.radius, y = Math.sin(th) * q * o.radius
     const p = v3.mad(v3.mad(v3.mad(o.center, right, x), up, y), n, h * o.radius)
-    return { p, uv: ruv(o.rect, 0.5 + Math.cos(th) * r * 0.49, 0.5 + Math.sin(th) * r * 0.49), part: PART.eye, s: o.s, pt: [Math.cos(th) * q, Math.sin(th) * q, 0, Math.sign(n[0]) || 1] }
+    return { p, uv: ruv(o.rect, 0.5 + Math.cos(th) * fw * r * 0.49, 0.5 + Math.sin(th) * r * 0.49), part: PART.eye, s: o.s, x: (o.rect[2] - o.rect[0]) * .42, pt: [Math.cos(th) * fw * q, Math.sin(th) * q, 0, Math.sign(n[0]) || 1] }
   }, { wrapV: true })
 }
 

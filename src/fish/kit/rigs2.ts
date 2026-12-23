@@ -10,7 +10,7 @@
 export const WPART = { leg: 9, claw: 10, finger: 11, antenna: 12, tail: 13, fan: 14, paddle: 15 } as const
 
 /**
- * Leg vertices carry their whole limb: aPivot hip, aAxis knee, aMorph foot (all in rest pose), aRig.x gait offset (cycles), aRig.w 0 upper / 1 lower segment.
+ * Leg vertices carry their whole limb: aPivot hip, aAxis knee, aMorph foot (all in rest pose), aRig.x gait offset (cycles), aRig.w 0 upper / 1 lower segment (in between: the bend of a fleshy leg).
  * Feet are planted on the ground plane, the body moves over them, and the knee is solved. 
  */
 export const WALKER = /* glsl */ `
@@ -36,8 +36,8 @@ export const WALKER = /* glsl */ `
       vec3 Hb=bodyMove(H); vec3 v=T-Hb; float D=clamp(length(v),abs(l1-l2)*1.02+1e-4,(l1+l2)*.998); vec3 n=v/max(length(v),1e-5);
       vec3 pole=(K-H)-n*dot(K-H,n); pole=length(pole)>1e-5?normalize(pole):vec3(0.,1.,0.);
       float a=(l1*l1-l2*l2+D*D)/(2.*D); float h=sqrt(max(l1*l1-a*a,0.)); vec3 Kn=Hb+n*a+pole*h, Fn=Hb+n*D;
-      if(aRig.w<.5) return Hb+fromTo(normalize(K-H),normalize(Kn-Hb),p-H);
-      return Kn+fromTo(normalize(F-K),normalize(Fn-Kn),p-K);
+      vec3 up_=aRig.w<1.?Hb+fromTo(normalize(K-H),normalize(Kn-Hb),p-H):p, lo_=aRig.w>0.?Kn+fromTo(normalize(F-K),normalize(Fn-Kn),p-K):p;
+      return mix(up_,lo_,sat01(aRig.w)); // hard legs are one or the other, fleshy ones bend smoothly between
     }
     if(part>9.5&&part<11.5){ // claws: finger first, then the whole arm about the shoulder
       float sg=aPivot.x<0.?-1.:1.; float up=iC.y, w=sin(uTime*2.1+iC.z*9.+sg*1.7);

@@ -11,7 +11,8 @@ async function main() {
   const gl = r.getContext(), dbg = gl.getExtension('WEBGL_debug_renderer_info'), name = dbg ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL)) : ''
   const guess = matchMedia('(pointer: coarse)').matches || /SwiftShader|llvmpipe|Mali|Adreno|PowerVR/i.test(name) ? 'low' : /Intel|Iris|UHD/i.test(name) ? 'medium' : 'high'
   const game = new Game(r, canvas, save); game.defaultQ = q.get('q') ?? guess; if (q.has('q')) save.set.quality = q.get('q')!; game.input.sens = save.set.sens; game.input.invert = save.set.invert; game.audio.volumes(save.set.music, save.set.sfx)
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); store(save); lost = true; ui.fail('The graphics driver reset. Your progress is saved.'); setTimeout(() => location.reload(), 1500) }); let lost = false
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); lost = true; const O = ['low', 'medium', 'high', 'ultra'], now = save.set.quality || game.defaultQ, down = O[Math.max(0, O.indexOf(now) - 1)]; save.set.quality = down; store(save) // come back lighter, and only when asked: reloading by itself could knock the driver over again
+    ui.fail(now === down ? 'The graphics driver reset. Your progress is saved. Close other heavy apps, then reload the page.' : `The graphics driver reset. Your progress is saved, and picture quality is now ${down[0].toUpperCase() + down.slice(1)}. Reload the page to carry on.`) }); let lost = false
   await game.load(async (t, k) => { ui.progress(t, k); await breathe() }); if (!test) { ui.progress('Letting the light in', .97); await breathe(); await r.compileAsync(game.scene, game.cam) } ui.progress('Dive in', 1); ui.attach(game)
   const step = (dt: number) => { r.info.reset(); game.frame(dt, innerWidth, innerHeight, test ? +(q.get('dpr') ?? 1) : devicePixelRatio); ui.frame(dt); if (ui.wantSnap) ui.saved(canvas) }
   if (test) { Object.assign(window, { game, ui, step, ready: true }); return }

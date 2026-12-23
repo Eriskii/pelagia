@@ -77,3 +77,18 @@ export const START: Record<string, [number, number]> = { isopod: [523, 229], hag
 export const FEEL: Record<string, [number, number, number]> = { whaleshark: [.95, .95, 1], manta: [1.12, 1.25, 1.35], mola: [.95, 1.1, 1], tuna: [1.5, 1, 1.2], sailfish: [1.65, 1.1, 1.35], barracuda: [1.3, 1, 1.05], mahi: [1.35, 1.15, 1.4], turtle: [.9, 1, .9], lionfish: [.75, 1, .8], moray: [.95, 1.2, .8], eagleray: [1.1, 1.2, 1.35], hammerhead: [1.1, 1.05, 1], reefshark: [1.1, 1.1, 1.05], humpback: [1, 1, 1.45], trevally: [1.3, 1.1, 1.1], mandarin: [.85, 1.2, .8], anthias: [1.15, 1.2, 1], giantsquid: [.62, .9, .5], reefsquid: [1.1, 1.1, .8], cuttlefish: [.7, 1.1, .5], gulper: [.6, 1, .5], hagfish: [.7, 1.2, .6], ribboneel: [.8, 1.2, .7], gardeneel: [.8, 1.2, .6] }
 export const HEROES = ['manta', 'whaleshark', 'mola']
 export const MORPHS: Record<string, string[]> = { manta: ['Chevron', 'Midnight', 'Pearl', 'Dusk'], whaleshark: ['Starfield', 'Pearl', 'Indigo', 'Copper'], mola: ['Silver', 'Moonlit', 'Golden', 'Lilac'] }
+/** Two colours that stand for each coat, for the swatches in the picker. */
+export const SWATCH: Record<string, [string, string][]> = { manta: [['#23282c', '#eef0ea'], ['#0d1013', '#2c3136'], ['#d3d6d6', '#f6f6f0'], ['#43223f', '#e9c6d8']], whaleshark: [['#4c6472', '#dfe9e6'], ['#a3a7a8', '#f4f1e6'], ['#141d33', '#8ec9df'], ['#7b4a26', '#f3cf88']], mola: [['#7f8c94', '#dfe6e6'], ['#232a38', '#9fb0c0'], ['#a8804f', '#f2ddb0'], ['#6b6185', '#e4d8ec']] }
+/** The collection, sorted the way you would shelve it. Anything not listed here is placed by its build. */
+export interface Family { id: string; name: string; short?: string; line: string; of: string[] }
+export const FAMILIES: Family[] = [
+  { id: 'giants', name: 'Giants', line: 'Slow, vast and gentle', of: ['manta', 'whaleshark', 'mola', 'humpback'] },
+  { id: 'sharks', name: 'Sharks and rays', line: 'Long-distance gliders, and one turtle', of: ['hammerhead', 'reefshark', 'eagleray', 'turtle'] },
+  { id: 'reef', name: 'Reef fish', line: 'Small, bright and quick on the turn', of: ['clownfish', 'bluetang', 'yellowtang', 'moorishidol', 'angelfish', 'butterflyfish', 'mandarin', 'gramma', 'anthias', 'chromis', 'sergeant', 'cleanerwrasse'] },
+  { id: 'big', name: 'Big fish and eels', short: 'Big fish', line: 'The characters every reef is known for', of: ['napoleon', 'parrotfish', 'triggerfish', 'lionfish', 'grouper', 'moray', 'ribboneel', 'gardeneel'] },
+  { id: 'ocean', name: 'Open ocean', line: 'Built for speed', of: ['sailfish', 'tuna', 'mahi', 'barracuda', 'trevally', 'sardine'] },
+  { id: 'crabs', name: 'Crabs and shells', short: 'Crabs', line: 'Many legs, all of them busy', of: ['sally', 'hermit', 'horseshoe', 'lobster', 'spinylobster', 'mantisshrimp', 'cleanershrimp', 'claude'] },
+  { id: 'arms', name: 'Octopus and squid', short: 'Octopus', line: 'Clever, curious, and gone in a puff of ink', of: ['octopus', 'bluering', 'cuttlefish', 'reefsquid'] },
+  { id: 'soft', name: 'Soft and strange', short: 'Oddities', line: 'In no particular hurry', of: ['seabunny', 'spanishdancer', 'seastar', 'urchin', 'seacucumber', 'sponge', 'jelly', 'nettle', 'comb'] },
+  { id: 'deep', name: 'Deep sea', line: 'From below the last of the daylight', of: ['flapjack', 'giantsquid', 'gulper', 'spidercrab', 'isopod', 'seapig', 'hagfish'] },
+]

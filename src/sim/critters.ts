@@ -17,9 +17,9 @@ export class Critter {
   /** set when it bolts, for the puff of sand or ink */
   puff = 0
   constructor(public o: CritterOpt, private pool: Drawer, private f: Field, private col: Colliders, seed: number) {
-    this.r = rng(seed * 911 + 17); this.t = this.r() * 90; this.s = new Swimmer(SPECIES[o.sp].size * (o.size ?? this.r.range(.84, 1.14)), this.r()); this.kn = kin(o.sp); this.s.p.copy(o.home); this.s.yaw = this.r() * TAU; this.wait = this.r() * 6; this.goal.copy(o.home); this.s.amp = 0; if (o.mood === 'sit') { this.hide = 1; this.s.spread = 1 }
+    this.r = rng(seed * 911 + 17); this.t = this.r() * 90; this.s = new Swimmer(SPECIES[o.sp].size * (o.size ?? this.r.range(.84, 1.14)), this.r()); this.kn = kin(o.sp); if (o.mood !== 'burrow') for (let k = 0, x = o.home.x, z = o.home.z; k < 40 && col.inside(o.home.x, o.home.y + .12, o.home.z, 1.04); k++) { const a = k * 2.4, d = .35 * Math.sqrt(k + 1) * 1.4; o.home.set(x + Math.cos(a) * d, 0, z + Math.sin(a) * d); o.home.y = f.at(o.home.x, o.home.z) } /* never born inside a rock */ this.s.p.copy(o.home); this.s.yaw = this.r() * TAU; this.wait = this.r() * 6; this.goal.copy(o.home); this.s.amp = 0; if (o.mood === 'sit') { this.hide = 1; this.s.spread = 1 }
   }
-  private pick() { const { o, r, s } = this; for (let k = 0; k < 6; k++) { const a = r() * TAU, d = Math.sqrt(r()) * o.r, x = o.home.x + Math.cos(a) * d, z = o.home.z + Math.sin(a) * d, y = this.f.at(x, z); if (y > (this.kn.land ? 1.1 : -.5) || Math.abs(y - s.p.y) > 2.5 + d * .7) continue; this.goal.set(x, y, z); return } this.goal.copy(o.home) }
+  private pick() { const { o, r, s } = this; for (let k = 0; k < 6; k++) { const a = r() * TAU, d = Math.sqrt(r()) * o.r, x = o.home.x + Math.cos(a) * d, z = o.home.z + Math.sin(a) * d, y = this.f.at(x, z); if (y > (this.kn.land ? 1.1 : -.5) || Math.abs(y - s.p.y) > 2.5 + d * .7 || this.col.inside(x, y + .1, z)) continue; this.goal.set(x, y, z); return } this.goal.copy(o.home) }
   /** You sang nearby. */
   hear(at: Vector3) { this.dance = 5; this.s.glow = Math.max(this.s.glow, .7); this.hide = 0; this.fear = 0; this.goal.copy(at) }
   update(dt: number, pl: Company, conga: Vector3 | null) {

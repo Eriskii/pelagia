@@ -3,9 +3,9 @@ import { curve, lerp, sat, smooth } from '../../core/math'
 
 const PI = Math.PI
 // Rhincodon typus, total length = 1. s runs from the lips (0) to the tail tip (1); z = 0.5 − s.
-const width = curve([[0, .0615], [.012, .0665], [.03, .072], [.06, .0768], [.10, .0800], [.15, .0818], [.20, .0810], [.28, .0745], [.38, .0675], [.48, .056], [.58, .0405], [.68, .0255], [.76, .0165], [.82, .0115], [.862, .0035]])
-const top = curve([[0, .0135], [.012, .0215], [.03, .029], [.06, .0365], [.10, .0455], [.15, .0545], [.20, .0615], [.28, .069], [.38, .0715], [.46, .068], [.55, .0555], [.65, .0385], [.74, .0265], [.80, .0205], [.862, .0135]])
-const bot = curve([[0, .0165], [.012, .0245], [.03, .0325], [.06, .040], [.10, .0485], [.15, .0555], [.22, .0625], [.32, .0655], [.42, .0605], [.52, .0485], [.62, .0345], [.72, .0225], [.80, .017], [.862, .011]])
+const width = curve([[0, .0615], [.012, .0665], [.03, .072], [.06, .0768], [.10, .0800], [.15, .0818], [.20, .0810], [.28, .0745], [.38, .0675], [.48, .056], [.58, .0405], [.68, .0255], [.76, .0165], [.82, .0112], [.845, .0076], [.870, .0036], [.892, .0005]])
+const top = curve([[0, .0135], [.012, .0215], [.03, .029], [.06, .0365], [.10, .0455], [.15, .0545], [.20, .0615], [.28, .069], [.38, .0715], [.46, .068], [.55, .0555], [.65, .0385], [.74, .0265], [.80, .0205], [.835, .0182], [.866, .0118], [.892, .0030]])
+const bot = curve([[0, .0165], [.012, .0245], [.03, .0325], [.06, .040], [.10, .0485], [.15, .0555], [.22, .0625], [.32, .0655], [.42, .0605], [.52, .0485], [.62, .0345], [.72, .0225], [.80, .017], [.835, .0142], [.866, .0085], [.892, .0010]])
 const exTop = curve([[0, .72], [.08, .80], [.25, .92], [.5, 1.0], [1, 1]])
 const exSide = curve([[0, .62], [.08, .74], [.25, .90], [.5, 1.0], [1, 1]])
 const GILLS = [.150, .1645, .1785, .1915, .2035]
@@ -24,7 +24,7 @@ function loft(s: number, phi: number): V3 { // phi: 0 back → ±PI belly, + is 
   const x = -Math.sign(sn) * Math.pow(Math.abs(sn), exSide(s)) * w
   const y = Math.sign(cs) * Math.pow(Math.abs(cs), exTop(s)) * h
   // keeled caudal peduncle
-  const keel = smooth(.66, .78, s) * (1 - smooth(.835, .862, s)) * .0095 * Math.exp(-(((a - 88) / 9) ** 2))
+  const keel = smooth(.66, .78, s) * (1 - smooth(.830, .872, s)) * .0095 * Math.exp(-(((a - 88) / 9) ** 2))
   return [x - Math.sign(sn) * keel, y, .5 - s]
 }
 function relief(s: number, phi: number) {
@@ -54,6 +54,7 @@ function surf(s: number, phi: number): V3 {
   const du = v3.sub(loft(s + e, phi), loft(Math.max(s - e, 0), phi)), dv = v3.sub(loft(s, phi + e), loft(s, phi - e))
   return v3.mad(p, v3.norm(v3.cross(du, dv)), relief(s, phi))
 }
+const END = .892 // tip of the tail stock
 const S1 = .062 // where the lips have fully become head
 /** lip line; open = 0 shut, 1 wide */
 function rim(phi: number, open: number): V3 {
@@ -92,7 +93,7 @@ function jaw(p: V3, s: number, phi: number, open: number): V3 {
 const R = {
   body: [0, .40, 1, 1] as Rect, mouth: [0, 0, .34, .20] as Rect, eye: [.36, .01, .46, .11] as Rect,
   caudal: [0, .22, .30, .39] as Rect, pecTop: [.31, .22, .50, .39] as Rect, pecBot: [.51, .22, .70, .39] as Rect,
-  dorsal: [.71, .22, .85, .39] as Rect, dorsal2: [.86, .31, .92, .39] as Rect, anal: [.86, .22, .92, .30] as Rect, pelvic: [.93, .22, .995, .39] as Rect,
+  remora: [.50, .02, .74, .18] as Rect, dorsal: [.71, .22, .85, .39] as Rect, dorsal2: [.86, .31, .92, .39] as Rect, anal: [.86, .22, .92, .30] as Rect, pelvic: [.93, .22, .995, .39] as Rect,
 }
 
 export function whaleSharkMesh(q = 1) {
@@ -100,7 +101,7 @@ export function whaleSharkMesh(q = 1) {
   // rings crowd around the lips, the gills and the tail stock
   const sAt: number[] = []
   const span = (a: number, z: number, step: number, incl = false) => { const n = Math.max(1, Math.round((z - a) / (step / q))); for (let i = 0; i < n; i++) sAt.push(a + (z - a) * i / n); if (incl) sAt.push(z) }
-  span(0, .012, .0014); span(.012, S1, .0032); span(S1, .142, .0052); span(.142, .212, .0017); span(.212, .72, .0078); span(.72, .862, .0055, true)
+  span(0, .012, .0014); span(.012, S1, .0032); span(S1, .142, .0052); span(.142, .212, .0017); span(.212, .72, .0078); span(.72, END, .0060, true)
   const NA = Math.round(176 * Math.sqrt(q) / 2) * 2, rows = sAt.length - 1
   // belly seam: v = 0 belly → .5 back → 1 belly
   let arc: number[][] = sAt.map(s => { const a = [0]; let p = loft(Math.max(s, .01), 0); for (let j = 1; j <= NA / 2; j++) { const n = loft(Math.max(s, .01), j / (NA / 2) * PI); a.push(a[j - 1] + v3.len(v3.sub(n, p))); p = n } return a })
@@ -108,7 +109,7 @@ export function whaleSharkMesh(q = 1) {
     const s = sAt[i], phi = (v - .5) * 2 * PI + (j === 0 || j === NA ? 0 : 0)
     const p = outer(s, phi, 0), o = s < .30 ? outer(s, phi, 1) : p
     const c = Math.abs(j - NA / 2)
-    return { p, uv: ruv(R.body, s / .862, v), part: PART.body, s: .5 - p[2], morph: v3.sub(o, p), pt: [s, Math.abs(phi) / PI, arc[i][c], phi < 0 ? 1 : -1] }
+    return { p, uv: ruv(R.body, s / END, v), part: PART.body, s: .5 - p[2], morph: v3.sub(o, p), pt: [s, Math.abs(phi) / PI, arc[i][c], phi < 0 ? 1 : -1] }
   })
   // mouth cavity: from the lips inward to a dark throat, lined with filter pads
   const MR = Math.round(16 * Math.sqrt(q))
@@ -181,17 +182,27 @@ export function whaleSharkMesh(q = 1) {
       thick: (t, r) => { const c = te(r) - le(r), m = Math.exp(-(((r - .47) / .10) ** 2)); return Math.max(c * .052 * Math.sqrt(t) * (1 - t) * 2.1 + m * .0100 * (1 - smooth(.0, .75, t)), .00035) },
       rootNormal: undefined })
   }
+  // remoras ride under the chest and along the flank; only close-up meshes carry them
+  if (q > .5) for (const [s, deg, len, tw] of [[.300, 158, .058, .10], [.345, -171, .046, -.16], [.600, 112, .040, .05]] as const) {
+    const ph = deg / 180 * PI, c = surf(s, ph), e = 3e-3, back = v3.norm(v3.sub(surf(s + e, ph), surf(s - e, ph))), nn = v3.norm(v3.cross(v3.sub(surf(s + e, ph), surf(s - e, ph)), v3.sub(surf(s, ph + e), surf(s, ph - e)))), side = v3.cross(nn, back)
+    const dir = v3.norm(v3.mad(back, side, tw)), sd = v3.cross(nn, dir), hw = curve([[0, .030], [.05, .062], [.2, .074], [.45, .062], [.75, .030], [.92, .010], [1, .006]]), hh = curve([[0, .018], [.05, .044], [.2, .062], [.45, .064], [.75, .036], [.90, .014], [1, .010]])
+    b.grid(16, 12, (u, v) => { // lying on its sucker, belly outward
+      const a = v * PI * 2, w = hw(u) * len, h = hh(u) * len, tail = smooth(.86, 1, u) * .10 * len, y = Math.cos(a), lift = .010 * len + .10 * len * u * u
+      return { p: v3.add(v3.add(c, v3.mul(dir, u * len)), v3.add(v3.mul(sd, Math.sin(a) * (w + tail)), v3.mul(nn, lift + h + y * h))), uv: ruv(R.remora, u, v), part: PART.body, pt: [u, y, 0, 3], s: s + u * len }
+    }, { wrapV: true, flip: true })
+  }
   return b.build()
 }
 
 export const whaleSharkPaint = /* glsl */ `
 // one layer of rounded spots on a jittered lattice; returns 0..1 coverage
+float gFray=0.; // how far spot outlines wander here
 float spots(vec2 q, float r0, float r1, float jit, float seed){
   vec2 i=floor(q), f=q-i; float m=0.;
   for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){
     vec2 g=vec2(x,y); vec3 h=hash33(vec3(i+g,seed)); vec2 d=g+.5+(h.xy-.5)*jit-f;
     float a=h.z*6.28; d=rot2(a)*d; d.x*=mix(.8,1.15,h.x); float r=mix(r0,r1,h.y*h.y*.6+h.z*.4);
-    m=max(m,1.-smoothstep(r*.72,r*1.18,length(d))); }
+    float e=length(d)+gFray*r; m=max(m,(1.-smoothstep(r*.62,r*1.22,e))*(.62+.38*h.x)*(.86+.14*smoothstep(r,.0,e))); }
   return m;
 }
 void paint(Pt p, inout Sk k){
@@ -201,13 +212,14 @@ void paint(Pt p, inout Sk k){
   if(uSkin==3){ dark=vec3(.16,.075,.030); mid=vec3(.28,.14,.055); pale=vec3(.95,.74,.38); belly=vec3(.92,.80,.60); }
   vec3 P=p.p*vec3(1.,1.,1.); float sd=uSeed*13.1, sa=p.arc*p.side;
   float n1=fbm(P*22.+sd,4), n2=fbm(P*90.+sd,4), n3=fbm(P*420.,3);
-  k.rough=.56+.10*n2; k.trans=0.;
-  float fine=vnoise(P*2600.)*.5+vnoise(P*1300.)*.5;   // dermal denticles
+  k.rough=.56+.10*n2; k.trans=0.; gFray=.55*n2+.35*n3;
+  if(p.side>2.){ float u=p.a, v=p.b; vec3 c=mix(vec3(.13,.145,.15),vec3(.045,.050,.055),smoothstep(-.4,.5,v)); c=mix(c,vec3(.30,.33,.33),band(v,.05,.10,.12)*.5); c*=.85+.3*vnoise(vec2(u*40.,v*5.)); float ey=length(vec2((u-.10)*3.2,v-.05))/.16; c=mix(vec3(.01),c,smoothstep(.55,.9,ey)); k.col=mix(c,vec3(.55),smoothstep(.93,1.,u)*.4); k.rough=.42; return; }
+  float fine=vnoise(P*620.)*.5+vnoise(P*330.)*.5;   // dermal denticles
   k.h=.00006*fine+.00020*n2*.5;
   if(p.part==7){ // eye: small, dark, with a faint ring
     float r=length(vec2(p.a,p.b)); float an=atan(p.b,p.a);
     vec3 iris=mix(vec3(.030,.030,.028),vec3(.085,.080,.066),smoothstep(.50,.80,r)*(.5+.5*vnoise(vec2(an*11.,r*6.))));
-    float pr=length(vec2(p.a*.86,p.b)); k.col=mix(vec3(.003),iris,smoothstep(.46,.52,pr)); k.col=mix(k.col,vec3(.16,.17,.17),band(r,.80,.035,.03)*.55); k.col=mix(k.col,vec3(.022,.028,.034),smoothstep(.86,.95,r)); k.rough=.07; k.h=0.; k.ao=1.-smoothstep(.85,1.1,r)*.6; return; }
+    float pr=length(vec2(p.a*.86,p.b)); k.col=mix(vec3(.003),iris,smoothstep(.46,.52,pr)); k.col=mix(k.col,vec3(.075,.085,.090),band(r,.74,.04,.07)*.45); k.col=mix(k.col,vec3(.030,.040,.050),smoothstep(.76,.90,r)); k.rough=.07; k.h=0.; k.ao=1.-smoothstep(.85,1.1,r)*.6; return; }
   if(p.part==8){
     float u=p.a; vec3 c=mix(vec3(.30,.27,.27),vec3(.11,.09,.10),smoothstep(0.,.5,u));
     float rib=smoothstep(.2,.9,abs(fract(p.b*46.)-.5)*2.); float ring=smoothstep(.3,.9,abs(fract(u*14.)-.5)*2.);
@@ -221,7 +233,7 @@ void paint(Pt p, inout Sk k){
     base=mix(base,dark*.8,smoothstep(.05,.5,n2)*.35);
     // the checkerboard: columns of spots divided by thin pale bars, with fainter stripes along the back
     float girth=mix(.62,1.,smoothstep(.0,.30,s))*mix(1.,.42,smoothstep(.42,.80,s));
-    vec2 warp=vec2(fbm(P*15.+sd,3),fbm(P*15.+sd+9.,3))*.62;
+    vec2 warp=vec2(fbm(P*15.+sd,3),n1*.9)*.62;
     float U=s/.0222, Vv=sa/(.0205*girth)+.5; vec2 q=vec2(U,Vv)+warp;
     float grid=smoothstep(.155,.215,s);
     float rowFade=1.-smoothstep(.75,1.,bel);
@@ -230,7 +242,6 @@ void paint(Pt p, inout Sk k){
     float bars=(1.-smoothstep(.030,.095,dv/(.45+.9*barN)))*smoothstep(.55,.80,barN);
     float dh=min(fq.y,1.-fq.y); float strp=(1.-smoothstep(.03,.10,dh))*smoothstep(.55,.85,vnoise(vec3(q.x*.35,floor(q.y+.5)*3.1,sd+4.)))*smoothstep(110.,60.,ang);
     float sp=spots(q,.12,.27,.60,sd);
-    float big=spots(q*vec2(.5,.5)+7.,.05,.15,.7,sd+2.)*.0;
     // head: a dense starfield of small dots
     float hs=spots(vec2(s,sa)/.0105+warp*.8,.17,.33,.85,sd+5.); float hs2=spots(vec2(s,sa)/.0062+3.3,.10,.26,.95,sd+8.)*.75;
     float head=max(hs,hs2*step(.35,vnoise(P*60.+3.)));
@@ -246,13 +257,16 @@ void paint(Pt p, inout Sk k){
     float gs[5]; gs[0]=.150; gs[1]=.1645; gs[2]=.1785; gs[3]=.1915; gs[4]=.2035;
     for(int i=0;i<5;i++){ float gx=s-(gs[i]+.006*cos((ang-85.)/40.)+.0015); gl+=exp(-gx*gx/(.0017*.0017)); }
     c=mix(c,vec3(.018,.014,.016),sat(gl*ga*1.15)); k.ao*=1.-.6*sat(gl*ga);
-    float lip=1.-smoothstep(.0008,.0042,s); c=mix(c,vec3(.16,.16,.165)*(1.+n1*.4),lip*.8);
+    float lip=1.-smoothstep(.0008,.0042,s); c=mix(c,vec3(.115,.120,.130)*(1.+n1*.5),lip*.85); float jaw=smoothstep(.022,.004,s)*bel; c=mix(c,vec3(.30,.31,.32)*(1.+n2*.5),jaw*.55);
     float cr=exp(-pow((s-.0075)/.0022,2.)); c*=1.-.35*cr; k.h-=.0009*cr;
     float spi=length(vec2((s-.064)/.0032,(ang-88.)/4.)); c=mix(vec3(.01),c,smoothstep(.7,1.15,spi));
     float eyeR=length(vec2((s-.0405)/.0085,(ang-96.)/9.5)); c*=mix(.42,1.,smoothstep(.75,1.35,eyeR)); k.ao*=mix(.6,1.,smoothstep(.7,1.2,eyeR));
     float nos=length(vec2((s-.0045)/.0032,(abs(ang)-56.)/7.)); c*=mix(.25,1.,smoothstep(.6,1.2,nos)); k.h-=.0012*(1.-smoothstep(.3,1.1,nos));
     // a life lived: scratches and pale remora marks
-    vec2 sq=rot2(.35)*vec2(s*95.,sa*260.)+sd; float scr=smoothstep(.972,.995,vnoise(vec3(sq.x*.35,sq.y*2.2,sd)))*smoothstep(.45,.7,vnoise(P*28.+sd)); c=mix(c,pale*.8,scr*.35*(1.-bel));
+    vec2 sq=rot2(.35)*vec2(s*95.,sa*260.)+sd; // belly: clouded grey in the folds, stained and scuffed, never paper white
+    float cl_=fbm(P*vec3(20.,20.,9.)+sd+3.,4); c=mix(c,mid*2.1,bel*smoothstep(-.05,.45,cl_)*.42); float tr=ridged(vec3(sa*60.,s*5.,sd),2); c*=1.-.10*bel*smoothstep(.45,.75,tr);
+    float bs=spots(vec2(s,sa)/.016+warp,.05,.16,.95,sd+11.); c=mix(c,mid*1.4,bs*bel*.35*smoothstep(150.,120.,ang));
+    float scr=smoothstep(.972,.995,vnoise(vec3(sq.x*.35,sq.y*2.2,sd)))*smoothstep(.45,.7,vnoise(P*28.+sd)); c=mix(c,pale*.8,scr*.35*(1.-bel));
     // skin folds
     k.h+=.0007*ridged(vec3(s*46.,sa*22.,sd),3)*smoothstep(.10,.18,s)*.6;
     k.h+=.00016*sat(pat)*rowFade; k.col=c; k.rough=mix(k.rough,.50,bel); return;
@@ -267,7 +281,7 @@ void paint(Pt p, inout Sk k){
   if(under||p.part==3||(p.part==6)) c=mix(c,belly*(.86+.2*n1),under?.86:.45);
   float te=smoothstep(.72,1.,t); c=mix(c,dark*.8,te*.45);
   float ragged=smoothstep(.0,.35,vnoise(vec2(r*90.,float(p.part)))-.62)*smoothstep(.93,1.,t); c=mix(c,pale*.5,ragged*.5);
-  k.h+=.00035*finRays(r,t,26.,.5).x*smoothstep(.35,.9,t);   // cartilage rays toward the trailing edge
+  k.h+=.00012*n2;   // plain gristle and hide: a shark's fins show no rays
   k.trans=.10*te; k.col=c; k.rough=.55+.08*n2;
 }
 `

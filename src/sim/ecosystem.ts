@@ -9,6 +9,7 @@ import { Critter, seen, type CritterOpt } from './critters'
 import { FALL } from '../world/whalefall'
 import { GATE, HIVE_DOOR } from '../world/gate'
 import { LIFE } from '../world/terrain'
+import { driftIn, settle } from '../world/places/life'
 
 const V = (x: number, y: number, z: number) => new Vector3(x, y, z)
 export class Ecosystem {
@@ -54,7 +55,7 @@ export class Ecosystem {
     // ---- jellies
     const J = (id: string, n: number, c: Vector3, R: number, tall: number, lo = .13, hi = .34) => { for (let i = 0; i < n; i++) { const a = r() * TAU, d = Math.sqrt(r()) * R; this.jelly.push({ p: V(c.x + Math.cos(a) * d, c.y + r.range(-tall, tall), c.z + Math.sin(a) * d), v: V(0, 0, 0), ax: V(0, 1, 0), r: r.range(lo, hi), ph: r() * 9, sp: r.range(.24, .42), id }) } }
     J('jelly', 40, V(-40, -34, -290), 24, 20); J('jelly', 16, V(-200, -7, 262), 50, 4); J('jelly', 22, V(P.deep.x, -112, P.deep.z), 90, 24); J('jelly', 14, V(300, -12, -40), 70, 8); J('nettle', 12, V(-190, -7, 240), 60, 3.5, .16, .28); J('nettle', 20, V(330, -13, 20), 80, 7, .18, .38); J('comb', 16, V(-40, -46, -290), 22, 18, .05, .11); J('comb', 26, V(P.deep.x, -122, P.deep.z), 80, 20, .06, .13); J('comb', 12, V(60, -6, -10), 60, 3, .05, .09)
-    this.bottom(col, A, S)
+    driftIn(J); this.bottom(col, A, S)
     pools.get('manta'); void EYE
   }
   /** Everything that walks, creeps, sits, sways or squirts. Each kind looks for ground it would really choose. */
@@ -93,6 +94,7 @@ export class Ecosystem {
     for (const [a, b] of [[4.2, 1.9], [5.4, -2.2]]) C({ sp: 'sally', home: near(a, b), r: 1.6, pace: .4 }); C({ sp: 'hermit', home: near(6, 1), r: 2, pace: .4 }); put('spinylobster', spots(4, G.x + 14, G.z, 40, 8, 34, sand), 6, { pace: .5 }); put('seastar', spots(8, G.x + 20, G.z, 55, 5, 34), 1.4, { pace: .25 }); put('octopus', spots(2, G.x + 10, G.z + 20, 30, 8, 34, undefined, .5), 5, { mood: 'sit' }); put('horseshoe', spots(3, G.x + 80, G.z, 45, 5, 16, sand), 6, { pace: .5 }); put('seabunny', spots(3, G.x + 60, G.z, 50, 5, 18), .7, { pace: .4 })
     // the whale fall feeds a town of its own
     const w = FALL; for (let i = 0; i < 16; i++) { const a = r() * TAU, d = r.range(2, 7.5), x = w.x + Math.cos(a) * d * .8, z = w.z + Math.sin(a) * d * 1.3; C({ sp: 'isopod', home: V(x, f.at(x, z), z), r: 3.5, pace: .45, tag: 'fall', size: r.range(.75, 1.25) }) } for (let i = 0; i < 6; i++) { const a = r() * TAU, x = w.x + Math.cos(a) * 3, z = w.z + Math.sin(a) * 6; A({ sp: 'hagfish', home: V(x, f.at(x, z) + .4, z), r: 6, depth: [.15, 1.3], low: true, speed: .4, rate: 1.4 }) } for (let i = 0; i < 2; i++) { const x = w.x + (i ? 7 : -6), z = w.z + 4; C({ sp: 'spidercrab', home: V(x, f.at(x, z), z), r: 6, pace: .28, size: .7 }) } C({ sp: 'octopus', home: V(w.x + 2, f.at(w.x + 2, w.z - 9), w.z - 9), r: 3, mood: 'sit', size: .8 })
+    settle({ f, S, A, C, spots, put })
   }
   /** The life of a restored garden returns with its colour. */
   private gate(s: School, i: number) { const q = LIFE.uSites.value[i]; return Math.hypot(s.o.home.x - q.x, s.o.home.z - q.y) < q.w + 2 }

@@ -1,4 +1,5 @@
 import { WebGLRenderer, WebGLRenderTarget, UnsignedByteType, HalfFloatType, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter, NearestFilter, Texture, CanvasTexture } from 'three'
+import { bakeCoral } from './coraltex'
 import { GLSL_NOISE } from '../core/glsl'
 import { blit, fsMat } from '../core/fsquad'
 import { rng } from '../core/math'
@@ -67,7 +68,7 @@ export interface Tiles { sand: Tile; rock: Tile; rubble: Tile; sponge: Tile; net
 /** The set most recently made, for ground cover that is built without being handed one. */
 export const TILES: { last?: Tiles } = {}
 export function makeTiles(r: WebGLRenderer, res = 1024): Tiles {
-  const lab = labyrinth(r)
+  const lab = labyrinth(r); bakeCoral(r)
   // coral sand up close: pale grains, dark specks, chips of shell and coral lying flat, dimples and little casts
   const sand = tile(r, res, `
     float g=hash12(gl_FragCoord.xy), g2=pn(u*290.,290.), lg=pf(u,4.,6); c=mix(srgb(0xE6D8BC),srgb(0xC9B48F),sat(.45+lg*1.2)); c*=.84+.24*g+.06*g2; h=lg*.42+g2*.030+g*.030;

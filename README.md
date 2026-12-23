@@ -30,7 +30,9 @@ It needs WebGL 2 and a reasonably modern GPU. Picture quality is under Settings.
 - Wake all 12 gardens. Colour spreads out from you and the fish come back.
 - Leap out of the water, spin in the air, ride currents, and bask at the surface as a sunfish.
 - Sing to lobsters and they line up behind you. Walk up to one as a small animal for a high five.
-- Find 12 places, 62 field guide entries, and pearls that unlock new colours for the three giants.
+- Find 18 places, 62 field guide entries, and pearls that unlock new colours for the three giants.
+- Rest where animals rest: in the light shafts of a sunken cave, among the cleaner fish, inside a drowned seaplane, over an underwater lake.
+- Bring the manta, the whale shark and the sunfish to the Court of Giants to wake its statues.
 - Find the whale fall on the deep seabed to play as a giant isopod.
 - Follow the tapping under the south tower of the Golden Reef. Only a small crab fits through the gap. Build a doodad at the bench to earn the crab that lives there.
 
@@ -60,9 +62,10 @@ TypeScript, three.js and WebGL 2. There are no downloaded models, textures or so
 | `src/core` | Render pipeline, shadows, light shafts, tone mapping |
 | `src/water` | Underwater optics, waves, caustics, sky |
 | `src/fish` | Meshes, skins and movement for every species |
-| `src/world` | Terrain, coral, kelp, wreck, bridge reef, whale fall, the hive |
+| `src/world` | Terrain, carved rock, coral, kelp, wreck, bridge reef, whale fall, the hive |
+| `src/world/places` | Landmarks such as the cave, the court and the black smokers |
 | `src/sim` | Schools, wandering animals and everything that crawls |
 | `src/game` | Player, camera, lights, goals, doodad bench, saving |
-| `src/ui` | Interface, field guide portraits, chart |
+| `src/ui` | Interface, animal picker, field guide portraits, sea chart |
 
 `tools/play.mjs` plays the real page in a headless browser on the CPU, for screenshots and tests that never touch the GPU.

@@ -1,5 +1,5 @@
 import {
-  BufferGeometry, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera,
+  BufferAttribute, BufferGeometry, GLSL3, HalfFloatType, LinearFilter, LinearMipmapLinearFilter, Mesh, NearestFilter, NoBlending, OrthographicCamera, Scene,
   ShaderMaterial, Texture, UnsignedByteType, WebGLRenderer, WebGLRenderTarget, DoubleSide,
 } from 'three'
 import { GLSL_NOISE } from '../../core/glsl'
@@ -16,24 +16,23 @@ struct Sk { vec3 col; float a; float h; float rough; float metal; float irid; fl
 uniform float uSeed; uniform vec4 uMorphA, uMorphB; uniform int uSkin;
 
 // overlapping scale rows. q = surface position / scale size. returns x: relief 0..1, y: random id, z: rim mask
+// gSc keeps where on its scale this texel sits: x 0 covered root → 1 free edge, y −1..1 across, z distance to the edge
+vec3 gSc=vec3(.5,0.,.5);
 vec3 scaleField(vec2 q){
-  vec3 best=vec3(0.,0.,0.); float top=-1e9;
-  for(int j=-1;j<=1;j++) for(int i=-1;i<=2;i++){
-    vec2 c=floor(q)+vec2(i,j); float od=mod(c.x,2.);
-    vec2 ctr=vec2(c.x+.12, c.y+.5+od*.5); vec2 d=q-ctr;
-    d.x*=.62; float r=length(d);
-    // later rows (toward the head) lie on top
-    if(r<.72 && -c.x>top){ top=-c.x; float rim=smoothstep(.72,.60,r); vec3 hs=hash32(c+floor(uSeed*17.)); best=vec3(rim*(.40+.60*sat(.55+d.x*.9)+(hs.y-.5)*d.y*.55+(hs.z-.5)*.10), hs.x, 1.-smoothstep(.0,.13,.72-r)); }
-  }
-  return best;
+  float fx=floor(q.x), e=0., dy=0.; vec2 id=vec2(0.);
+  for(int i=-2;i<=1;i++){ // the scale nearest the head lies on top, so the first one that covers us wins
+    float cx=fx+float(i), od=mod(cx,2.)*.5, cy=floor(q.y-od)+.5+od; dy=(q.y-cy)*2.; e=cx+.62+.68*(1.-pow(abs(dy),1.75))-q.x; id=vec2(cx,cy*2.); if(e>0.) break; }
+  vec3 hs=hash32(id+floor(uSeed*17.)); float al=sat(1.-e*.80); gSc=vec3(al,dy,e);
+  float lift=smoothstep(.0,.16,e)*(.30+.62*al*al)+(hs.y-.5)*dy*.34+(hs.z-.5)*.10;
+  return vec3(lift,hs.x,(1.-smoothstep(.02,.15,e))*(1.-.45*dy*dy));
 }
 // fin rays that split toward the edge. t across, r outward, n count. x: ray ridge, y: membrane
 vec2 finRays(float t, float r, float n, float split){
   float f=abs(fract(t*n)-.5)*2.; float g=abs(fract(t*n*2.+.5)-.5)*2.;
-  float a=smoothstep(.45,.95,f), b=smoothstep(.45,.95,g);
+  float a=smoothstep(.52,.96,f), b=smoothstep(.55,.97,g);
   float k=smoothstep(split,split+.22,r);
-  float ray=mix(a,max(a*.75,b*.85),k); float seg=.88+.12*sin(r*n*9.);
-  return vec2(ray*mix(1.,seg,.6),1.-ray);
+  float ray=mix(a,max(a*.70,b*.85),k); float seg=smoothstep(.0,.35,abs(fract(r*n*1.6)-.5));
+  return vec2(ray*mix(1.,.90+.10*seg,k),1.-ray);
 }
 // distance-like mask for an ellipse in side view
 float ell(vec2 p, vec2 c, vec2 r, float rot){ vec2 d=rot2(rot)*(p-c)/r; return length(d); }
@@ -101,14 +100,22 @@ function workTarget(w: number, h: number) {
 export function releaseBakeScratch() { work?.dispose(); work = null }
 
 const mats = new Map<string, ShaderMaterial>()
-export function bakeSkin(r: WebGLRenderer, geo: BufferGeometry, spec: BakeSpec): Skin {
-  const [w, h] = spec.size, wt = workTarget(w, h)
-  let m = mats.get(spec.paint)
+function painter(paint: string) {
+  let m = mats.get(paint)
   if (!m) {
-    m = new ShaderMaterial({ glslVersion: GLSL3, vertexShader: VERT, fragmentShader: FRAG(spec.paint), side: DoubleSide, depthTest: false, depthWrite: false, blending: NoBlending,
+    m = new ShaderMaterial({ glslVersion: GLSL3, vertexShader: VERT, fragmentShader: FRAG(paint), side: DoubleSide, depthTest: false, depthWrite: false, blending: NoBlending,
       uniforms: { uSeed: { value: 1 }, uSkin: { value: 0 }, uMorphA: { value: [0, 0, 0, 0] }, uMorphB: { value: [0, 0, 0, 0] } } })
-    mats.set(spec.paint, m)
+    mats.set(paint, m)
   }
+  return m
+}
+/** Hands every painter to the driver at once, so they compile side by side while the first skins are baked. */
+export function warmPainters(r: WebGLRenderer, paints: Iterable<string>) {
+  const s = new Scene(), at = new BufferAttribute(new Float32Array(3), 3), g = new BufferGeometry().setAttribute('position', at).setAttribute('normal', at), prev = r.getRenderTarget(); for (const p of new Set(paints)) if (!mats.has(p)) s.add(new Mesh(g, painter(p)))
+  if (s.children.length) { r.setRenderTarget(workTarget(64, 64)); r.compile(s, cam); r.setRenderTarget(prev) }
+}
+export function bakeSkin(r: WebGLRenderer, geo: BufferGeometry, spec: BakeSpec): Skin {
+  const [w, h] = spec.size, wt = workTarget(w, h), m = painter(spec.paint)
   m.uniforms.uSeed.value = spec.seed ?? 1; m.uniforms.uSkin.value = spec.skin ?? 0
   m.uniforms.uMorphA.value = spec.morphA ?? [0, 0, 0, 0]; m.uniforms.uMorphB.value = spec.morphB ?? [0, 0, 0, 0]
   const mesh = new Mesh(geo, m); mesh.frustumCulled = false

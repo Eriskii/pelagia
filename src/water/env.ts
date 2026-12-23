@@ -7,7 +7,7 @@ import { GLSL_NOISE } from '../core/glsl'
 import { blit, fsMat } from '../core/fsquad'
 import { rng, TAU, lerp, sat, smooth } from '../core/math'
 
-const NW = 36, NC = 22
+const NW = 36, NC = 28
 interface Wave { i: number; j: number; a: number; w: number; p: number }
 
 function spectrum(seed: number, n: number, tile: number, minI: number, maxI: number, slopeRms: number, spread: number, falloff: number) {
@@ -50,23 +50,29 @@ vec3 swell(vec2 p){ // height, dh/dx, dh/dz
 export const WAVE_TILE = 26
 const CAU_TILE = 13
 
+/** Clear air, a veil of high cirrus, and towers of cumulus marched through a real layer of cloud. It is painted a strip at a time into a panorama. */
 export const SKY_GLSL = /* glsl */ `
-float cloudD(vec2 p, int oct){ vec2 w=vec2(fbm(p*.7+3.1,3),fbm(p*.7+9.2,3)); return fbm(p+w*.9,oct); }
-vec3 skyColor(vec3 d, int oct){
-  float y=max(d.y,0.);
-  vec3 c=mix(uHorizon,uZenith,1.-pow(1.-y,2.6));
-  float mu=max(dot(d,uSunAir),0.);
-  c+=uGlow*(.22*pow(mu,6.)*(1.-y*.5)+.5*pow(mu,48.)+1.6*pow(mu,900.));
-  if(d.y>.015){
-    vec2 p=d.xz/(d.y+.09)*.62+uTime*vec2(.0035,.0018);
-    float n=cloudD(p,oct); float cov=mix(.42,-.12,uCloud);
-    float a=smoothstep(cov,cov+.38,n);
-    float nl=cloudD(p+uSunAir.xz*.16,max(oct-2,2));
-    float lit=sat(.62+(n-nl)*1.5);
-    vec3 cc=mix(uZenith*.55+uHorizon*.35,uSunE*.34+uHorizon*.45,lit);
-    cc+=uGlow*pow(mu,8.)*.8*(1.-a);
-    c=mix(c,cc,a*smoothstep(.015,.16,d.y)*.94);
-  }
+uniform vec2 uWind;
+// kilometres; flat bases at 1.1, crowns that boil up to 2.9
+float cumulus(vec3 p, int oct){
+  float h=(p.y-1.1)/1.8; if(h<0.||h>1.) return 0.; vec3 q=p+vec3(uWind.x,0.,uWind.y);
+  float w=vnoise(vec3(q.xz*.17,3.))*.30+vnoise(vec3(q.xz*.83+7.,9.))*.46+vnoise(vec3(q.xz*2.1+3.,5.))*.24;   // where the towers stand
+  float top=sat((w-mix(.72,.46,uCloud))*4.6); if(top<=0.) return 0.; top*=1.75-.85*top; float k=smoothstep(0.,.07,h)*smoothstep(top*1.06+.02,top*.35,h);
+  float n=0., a=.52; vec3 r=q*vec3(2.3,2.6,2.3)+vec3(0.,-uWind.x*.4,0.); for(int i=0;i<oct;i++){ n+=a*(1.-abs(vnoise(r)*2.-1.)); r=ROT3*r*2.23+3.1; a*=.47; } return sat((k*1.02+n*1.20-1.22)*3.4)*smoothstep(0.,.12,top); }
+vec3 skyColor(vec3 d, int steps){
+  float y=max(d.y,0.), mu=max(dot(d,uSunAir),0.), day=1.-uNight;
+  vec3 c=mix(uHorizon,uZenith,1.-pow(1.-y,3.4)); c=mix(c,uHorizon*1.12+uSunE*.03,exp(-y*17.)*.55);
+  c+=uGlow*(.20*pow(mu,6.)*(1.-y*.5)+.42*pow(mu,48.)+1.5*pow(mu,900.));
+  if(d.y<.012) return c;
+  { vec2 p=d.xz/(d.y+.12)*.8+uWind*.05, w=vec2(fbm(p*.6+3.1,3),fbm(p*.6+9.2,3)); vec2 q=p*mat2(.42,.31,-1.9,2.5)*.5+w*1.3;  // cirrus, combed by the wind
+    float n=fbm(q,5)*.5+.5, v=vnoise(p*.55+4.); float a=smoothstep(.42,.95,n*(.55+.75*v))*smoothstep(.03,.30,d.y)*(.25+.45*uCloud); c=mix(c,uHorizon*.55+uSunE*.24+uGlow*pow(mu,10.)*.7,a); }
+  // cumulus
+  float t0=1.1/d.y, t1=2.9/d.y; if(t0<42.){ t1=min(t1,t0+7.); float dt=(t1-t0)/float(steps), j=hash12(gl_FragCoord.xy), T=1.; vec3 L=vec3(0.); float hg=mix(1.,.55+.9*pow(mu,5.)+1.9*pow(mu,28.),.8);
+    vec3 sun=uSunE*1.05, amb=mix(uHorizon,uZenith,.55)*.9+uAmbE*.10; float tw=0., ws=0.;
+    for(int i=0;i<steps;i++){ float t=t0+(float(i)+j)*dt; vec3 p=d*t; float q=cumulus(p,5); if(q<=.003) continue; float s=0., l=.07; for(int k=0;k<4;k++){ s+=cumulus(p+uSunAir*l*1.4,3)*l; l*=2.; }
+      float od=q*dt*7., a=1.-exp(-od), h=sat((p.y-1.1)/1.8); float li=exp(-s*7.)*.68+.26*exp(-s*1.7)+.06; li*=mix(1.,1.-exp(-q*6.-.5),.35);
+      vec3 e=sun*li*hg*.86+amb*(.24+.60*h)+uSunE*.03*(1.-h); L+=T*a*e; ws+=T*a; tw+=T*a*t; T*=1.-a; if(T<.02) break; }
+    float far=1.-exp(-tw/max(ws,1e-3)*.045); L=mix(L,c*(1.-T),far*.85); c=c*T+L; }
   return c;
 }`
 
@@ -74,17 +80,17 @@ export class WaterEnv {
   waves: WebGLRenderTarget; caustics: WebGLRenderTarget; sky: WebGLRenderTarget
   private wMat: ShaderMaterial; private cMesh: Mesh; private sMat: ShaderMaterial
   private wList = spectrum(11, NW, WAVE_TILE, 1, 34, 0.17, 0.85, 0.12)
-  private cList = spectrum(29, NC, CAU_TILE, 1.4, 13, 0.21, 1.6, 0.35)
+  private cList = spectrum(29, NC, CAU_TILE, 1.6, 21, 0.17, 1.9, 0.30)
   private cam = new OrthographicCamera(-1, 1, 1, -1, 0, 1)
-  private frame = 0; private raw: WebGLRenderTarget; private soft: ShaderMaterial
+  private frame = 0; private strip = 0; private raw: WebGLRenderTarget; private soft: ShaderMaterial
 
-  constructor(private r: WebGLRenderer, q: { causticRes: number; causticGrid: number }) {
+  constructor(private r: WebGLRenderer, private q: { causticRes: number; causticGrid: number; sky?: number }) {
     const tile = { type: HalfFloatType, format: RGBAFormat, wrapS: RepeatWrapping, wrapT: RepeatWrapping, minFilter: LinearMipmapLinearFilter, magFilter: LinearFilter, generateMipmaps: true, depthBuffer: false, anisotropy: 4 } as const
     this.waves = new WebGLRenderTarget(512, 512, tile)
     this.caustics = new WebGLRenderTarget(q.causticRes, q.causticRes, { ...tile, anisotropy: 8 })
     this.raw = new WebGLRenderTarget(q.causticRes, q.causticRes, { ...tile, generateMipmaps: false, minFilter: LinearFilter, anisotropy: 1 })
     this.soft = fsMat(`in vec2 vUv; out vec4 o; uniform sampler2D A; void main(){ vec2 t=1./vec2(textureSize(A,0)); vec3 s=texture(A,vUv).rgb*.28; for(int i=0;i<6;i++){ float a=float(i)*1.0472+.3; s+=texture(A,vUv+vec2(cos(a),sin(a))*t*1.35).rgb*.12; } o=vec4(s,1.); }`, { A: { value: this.raw.texture } })
-    this.sky = new WebGLRenderTarget(1024, 512, { ...tile, wrapT: ClampToEdgeWrapping, anisotropy: 1 })
+    const sw = q.sky ?? 1024; this.sky = new WebGLRenderTarget(sw, sw / 2, { ...tile, wrapT: ClampToEdgeWrapping, anisotropy: 1 })
     W.uWaves.value = this.waves.texture; W.uCaustics.value = this.caustics.texture; W.uSkyTex.value = this.sky.texture
 
     this.wMat = fsMat(/* glsl */ `
@@ -94,7 +100,7 @@ export class WaterEnv {
         g*=${(TAU / WAVE_TILE).toFixed(8)}; o=vec4(h,g,dot(g,g)); }`,
       { uW: { value: this.wList.map(() => new Vector4()) } })
 
-    // caustics: a sheet of water refracts a grid of light rays onto a plane; brightness = how much each cell got squeezed
+    // caustics: a sheet of water refracts a grid of light rays onto a plane; brightness = how much each spot got squeezed
     const G = q.causticGrid, pos: number[] = [], idx: number[] = []
     for (let y = 0; y <= G; y++) for (let x = 0; x <= G; x++) pos.push(-0.16 + 1.32 * x / G, -0.16 + 1.32 * y / G, 0)
     for (let y = 0; y < G; y++) for (let x = 0; x < G; x++) { const a = y * (G + 1) + x; idx.push(a, a + 1, a + G + 1, a + 1, a + G + 2, a + G + 1) }
@@ -104,27 +110,26 @@ export class WaterEnv {
       blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: OneFactor,
       uniforms: { uW: { value: this.cList.map(() => new Vector4()) } },
       vertexShader: /* glsl */ `
-        uniform vec4 uW[${NC}]; out vec2 vOld; out vec2 vNew; flat out int vCh;
-        void main(){ vec2 u=position.xy, p=u*6.28318530718; vec2 g=vec2(0.);
-          for(int i=0;i<${NC};i++){ vec4 w=uW[i]; g+=w.z*cos(dot(w.xy,p)+w.w)*w.xy; }
-          g*=${(TAU / CAU_TILE).toFixed(8)};
-          float D=${(3.1 / CAU_TILE).toFixed(6)}*(.985+.015*float(gl_InstanceID));
-          vOld=u; vNew=u-g*.25*D*4.; vCh=gl_InstanceID; gl_Position=vec4(vNew*2.-1.,0.,1.); }`,
+        uniform vec4 uW[${NC}]; out float vDet; flat out int vCh;
+        void main(){ vec2 u=position.xy, p=u*6.28318530718; vec2 g=vec2(0.); vec3 H=vec3(0.);   // slope, and how the slope itself bends: that is what focuses light
+          for(int i=0;i<${NC};i++){ vec4 w=uW[i]; float c=dot(w.xy,p)+w.w; g+=w.z*cos(c)*w.xy; H-=w.z*sin(c)*vec3(w.x*w.x,w.x*w.y,w.y*w.y); }
+          g*=${(TAU / CAU_TILE).toFixed(8)}; H*=${(TAU * TAU / CAU_TILE).toFixed(8)};
+          float D=${(1.75 / CAU_TILE).toFixed(6)}*(.985+.015*float(gl_InstanceID));
+          vec2 q=u-g*D; vDet=(1.-D*H.x)*(1.-D*H.z)-D*D*H.y*H.y; vCh=gl_InstanceID; gl_Position=vec4(q*2.-1.,0.,1.); }`,
       fragmentShader: /* glsl */ `
-        in vec2 vOld; in vec2 vNew; flat in int vCh; out vec4 o;
-        void main(){ vec2 a=dFdx(vOld), b=dFdy(vOld), c=dFdx(vNew), d=dFdy(vNew);
-          float i=min(abs(a.x*b.y-a.y*b.x)/max(abs(c.x*d.y-c.y*d.x),1e-9),12.);
+        in float vDet; flat in int vCh; out vec4 o;
+        void main(){ float i=1./max(abs(vDet),.075+fwidth(vDet)*.5);
           o=vec4(vCh==0?i:0., vCh==1?i:0., vCh==2?i:0., 1.); }`,
     })
     this.cMesh = new Mesh(geo, cMat); this.cMesh.frustumCulled = false
 
     this.sMat = fsMat(/* glsl */ `
       ${GLSL_NOISE}
-      uniform float uTime,uCloud,uNight; uniform vec3 uSunAir,uSunE,uZenith,uHorizon,uGlow; in vec2 vUv; out vec4 o;
+      uniform float uTime,uCloud,uNight; uniform int uSteps; uniform vec3 uSunAir,uSunE,uAmbE,uZenith,uHorizon,uGlow; in vec2 vUv; out vec4 o;
       ${SKY_GLSL}
       void main(){ float ph=(vUv.x-.5)*2.*PI, th=vUv.y*PI; vec3 d=vec3(sin(th)*cos(ph),cos(th),sin(th)*sin(ph));
-        d.y=abs(d.y); o=vec4(min(skyColor(d,5),vec3(40.)),1.); }`,
-      { uTime: W.uTime, uCloud: W.uCloud, uNight: W.uNight, uSunAir: W.uSunAir, uSunE: W.uSunE, uZenith: W.uZenith, uHorizon: W.uHorizon, uGlow: W.uGlow })
+        d.y=abs(d.y); o=vec4(min(skyColor(d,uSteps),vec3(40.)),1.); }`,
+      { uTime: W.uTime, uCloud: W.uCloud, uNight: W.uNight, uSunAir: W.uSunAir, uSunE: W.uSunE, uAmbE: W.uAmbE, uWind: W.uWind, uSteps: { value: sw > 1024 ? 72 : 44 }, uZenith: W.uZenith, uHorizon: W.uHorizon, uGlow: W.uGlow })
   }
 
   update(force = false) {
@@ -135,7 +140,9 @@ export class WaterEnv {
     fill(this.cList, cm.uniforms.uW.value, 0.42)
     blit(r, this.wMat, this.waves)
     r.setRenderTarget(this.raw); r.setClearColor(0, 0); r.clear(); r.render(this.cMesh, this.cam); blit(r, this.soft, this.caustics)
-    if (force || this.frame % 5 === 0) blit(r, this.sMat, this.sky)
+    // the sky: a full sheet when asked, otherwise one of 24 strips a frame. Only the upper half exists; the lower mirrors it.
+    if (force || !this.frame) { W.uWind.value.set(t * .010, t * .005); this.sky.scissorTest = false; blit(r, this.sMat, this.sky) }
+    else { const N = 24, i = this.strip = (this.strip + 1) % N, w = this.sky.width / N, h = this.sky.height; if (!i) W.uWind.value.set(t * .010, t * .005); this.sky.scissorTest = true; this.sky.scissor.set(Math.floor(i * w), 0, Math.ceil(w) + 1, h); this.sky.texture.generateMipmaps = i === N - 1 || i === N / 2; blit(r, this.sMat, this.sky); this.sky.scissorTest = false }
     this.frame++
   }
 }

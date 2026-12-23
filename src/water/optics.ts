@@ -26,7 +26,7 @@ export const W = {
   uZenith: { value: new Vector3(0.10, 0.27, 0.66) },
   uHorizon: { value: new Vector3(0.55, 0.72, 0.92) },
   uGlow: { value: new Vector3(1.0, 0.86, 0.66) },
-  uCloud: { value: 0.45 },
+  uCloud: { value: 0.45 }, uWind: { value: new Vector2() },
   uNight: { value: 0 },
   uSh0: { value: null as Texture | null },
   uSh1: { value: null as Texture | null },
@@ -35,7 +35,7 @@ export const W = {
   uShOn: { value: 0 },
   uShTexel: { value: new Vector2(1 / 2048, 1 / 2048) },
   uPlayer: { value: new Vector4(0, -10, 0, 1) },          // xyz + radius: things sway away from the player
-  uPlayerVel: { value: new Vector3() }, uCut: { value: 0 },
+  uPlayerVel: { value: new Vector3() }, uCut: { value: 0 }, uLantern: { value: 0 },
   uPulse: { value: new Vector4(0, 0, 0, -1) },            // sonar pulse: origin + radius (<0 = off)
   uPulseCol: { value: new Color(0.4, 0.9, 1.0) },
   uRoom: { value: 0 }, uLamp: { value: [...Array(6)].map(() => new Vector4(0, -999, 0, 0)) }, uLampC: { value: [...Array(6)].map(() => new Vector3(1, .6, .3)) }, // indoors: lamps instead of a sky
@@ -44,7 +44,7 @@ export type WaterUniforms = typeof W
 
 /** Declarations + functions. Needs GLSL_NOISE before it. */
 export const GLSL_WATER = /* glsl */ `
-uniform float uTime, uFloorBounce, uCausticAmt, uWaveAmp, uCloud, uNight, uShOn;
+uniform float uLantern, uTime, uFloorBounce, uCausticAmt, uWaveAmp, uCloud, uNight, uShOn;
 uniform vec3 uCam, uSunDir, uSunAir, uSunE, uAmbE, uC, uKd, uB, uZenith, uHorizon, uGlow, uPlayerVel, uPulseCol;
 uniform vec4 uPlayer, uPulse, uLamp[6]; uniform vec3 uLampC[6]; uniform float uRoom;
 uniform sampler2D uCaustics, uWaves, uSkyTex;
@@ -218,6 +218,9 @@ vec3 shade(Surf s, vec3 wp, vec3 ng, float dither){
   // soft sheen on velvety skin at grazing angles
   col += s.sheen*amb*pow(1.-nv,3.)*.5;
   col += s.emis;
+  if (uLantern > .01) { // in the dark the player carries a little light of its own
+    vec3 l = uPlayer.xyz + vec3(0., .8 + uPlayer.w*1.2, 0.) + (uCam-uPlayer.xyz)*.25 - wp; float d2 = dot(l,l), d = sqrt(d2); l /= max(d,1e-3); float r = 4.2 + uPlayer.w*1.6; vec3 E = vec3(.86,.97,1.)*exp(-d*vec3(.10,.045,.040))*uLantern*2.3/(1.+d2/(r*r)); vec3 h = normalize(l+V);
+    col += kd*E*max((dot(s.n,l)+.15)/1.15,0.)*mix(1.,s.ao,.6) + F0*min(ggx(max(dot(s.n,h),0.),a)*.25,6.)*max(dot(s.n,l),0.)*E + s.trans*s.albedo*E*.25; }
   // sonar pulse washing over things
   if (uPulse.w > 0.) { float r = abs(length(wp-uPulse.xyz)-uPulse.w); col += uPulseCol*exp(-r*r*1.4)*.5*exp(-uPulse.w*.04)*(.3+s.albedo); }
   return col;
