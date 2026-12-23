@@ -1,0 +1,1 @@
+await api.step(1); await api.sim(3); const go=(i,x,y,z,yaw,pitch=-.1,hour=10)=>api.ev(([i,x,y,z,yaw,pitch,hour])=>{ if(game.mode==="title"){ui.choose(i);ui.play()} game.hour=hour; const P=game.player; P.s.p.set(x,y,z); P.s.yaw=game.rig.yaw=yaw; P.s.pitch=game.rig.pitch=pitch; P.vel.set(0,0,0); game.rig.snap()},[i,x,y,z,yaw,pitch,hour]);
